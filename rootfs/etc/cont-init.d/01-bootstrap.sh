@@ -20,10 +20,6 @@ fi
 AIO_APPDATA="${AIO_APPDATA-}"
 if [[ -z ${AIO_APPDATA} ]]; then
 	AIO_APPDATA="$(select_layout /data/aio /data/postgres)"
-	if [[ -n ${AIO_APPDATA} ]]; then
-		# Let with-contenv use the recovered layout for all later init and run scripts.
-		printf '%s' "${AIO_APPDATA}" >/run/s6/container_environment/AIO_APPDATA
-	fi
 fi
 if [[ -n ${AIO_APPDATA} ]]; then
 	POSTGRES_DATA="${AIO_APPDATA}/data/postgres"
@@ -71,8 +67,6 @@ fi
 if [[ ${AIO_GENERATE_SECRETS:-false} == true || -e "${GBRAIN_HOME_DIR}/.aio-postgres" ]]; then
 	POSTGRES_PASSWORD="$(aio_secret "${GBRAIN_HOME_DIR}/.aio-postgres" "${POSTGRES_PASSWORD-}" "${POSTGRES_DATA}" "${GBRAIN_HOME_DIR}/runtime.env" POSTGRES_PASSWORD)"
 	export POSTGRES_PASSWORD
-	# Keep generated credentials out of command lines and propagate to s6 services.
-	(umask 077; printf '%s' "${POSTGRES_PASSWORD}" >/run/s6/container_environment/POSTGRES_PASSWORD)
 fi
 if [[ -z ${POSTGRES_PASSWORD-} ]]; then
 	log "error: POSTGRES_PASSWORD is required"
@@ -149,6 +143,7 @@ fi
 
 umask 077
 cat >"${GBRAIN_HOME_DIR}/runtime.env" <<EOF
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 DATABASE_URL=${ENCODED_URL}
 GBRAIN_DATABASE_URL=${ENCODED_URL}
 GBRAIN_HOME=${GBRAIN_HOME_DIR}

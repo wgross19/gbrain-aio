@@ -1,6 +1,10 @@
 #!/command/with-contenv bash
 # shellcheck shell=bash
 # shellcheck disable=SC2312 # intentional: log() masks return
+# S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
+if [ -z "${AIO_APPDATA:-}" ] && [ -f /data/aio/data/postgres/PG_VERSION ]; then
+	export AIO_APPDATA=/data/aio
+fi
 set -euo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }

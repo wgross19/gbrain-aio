@@ -2,6 +2,10 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2312,SC2034,SC2249 # intentional: log() masks return; loop var; case has no default
 # Shared helpers for gbrain-aio first-boot and s6 services.
+# S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
+if [ -z "${AIO_APPDATA:-}" ] && [ -f /data/aio/data/postgres/PG_VERSION ]; then
+	export AIO_APPDATA=/data/aio
+fi
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
