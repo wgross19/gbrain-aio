@@ -17,7 +17,8 @@ ARG S6_OVERLAY_VERSION=3.2.1.0
 #checkov:skip=CKV_DOCKER_7:base images are digest-pinned, not 'latest'
 # Build the shared diagnostic CLI from reviewed immutable Fleet source.
 FROM rust:1.97-bookworm@sha256:606f3248aa86ce49e0b98d9e0bbffde042adeb18982320f97bcc218615de1c99 AS aio-diagnostics
-ADD --checksum=sha256:c687f0cfc15a7e62b104120019a3cdd1180ec2bd587c06b5d9eb81f78a0edf8a https://raw.githubusercontent.com/wgross19/aio-fleet/9b0753d5589b43e5a8cc87a081b016609cb24cdb/infra/runtime/aio.rs /build/aio.rs
+ADD --checksum=sha256:5c434350743d229d35ce5cb5e92088e82c26af661d520091e26cf7b75dde93cc https://raw.githubusercontent.com/wgross19/aio-fleet/16dedf7136b0679a5a3ab92052711e7d6119cb81/infra/runtime/aio.rs /build/aio.rs
+ADD --checksum=sha256:e86d4e87203bd6a890d3f010539f93b6fe5bb06e66ab7cc2ef292c24f81bd331 https://raw.githubusercontent.com/wgross19/aio-fleet/16dedf7136b0679a5a3ab92052711e7d6119cb81/infra/runtime/backup.py /build/backup.py
 RUN AIO_PROFILE=gbrain-aio rustc --edition=2021 -Dwarnings -O -Cstrip=symbols /build/aio.rs -o /build/aio
 
 FROM ${BUN_IMAGE}@${BUN_DIGEST} AS bun
@@ -57,6 +58,7 @@ RUN apt-get update \
     gnupg \
     openssl \
     xz-utils \
+    python3 \
     gosu \
   && install -d -m 0755 /etc/apt/keyrings \
   && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/keyrings/postgresql.gpg \
@@ -95,6 +97,7 @@ RUN git clone --filter=blob:none "${GBRAIN_REPO}" /tmp/gbrain-src \
   && chown -R gbrain:users /opt/gbrain 
 
 COPY --from=aio-diagnostics /build/aio /usr/local/bin/aio
+COPY --from=aio-diagnostics /build/backup.py /usr/local/lib/aio-backup.py
 COPY rootfs/ /
 RUN chmod 755 /etc/cont-init.d/* /etc/services.d/*/run /usr/local/bin/* /usr/local/lib/gbrain-aio-lib.sh
 

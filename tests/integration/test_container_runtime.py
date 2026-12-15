@@ -212,7 +212,9 @@ def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
 
     env = {"POSTGRES_PASSWORD": "", "AIO_GENERATE_SECRETS": "true"}
     with docker_volume("brain-diagnostics") as source:
-        with runtime.container(env_overrides=env, brain_mount=source) as c:
+        with runtime.container(
+            recovery=True, env_overrides=env, brain_mount=source
+        ) as c:
             c.wait_for_https()
             fingerprint = "sha256sum /var/lib/gbrain/.aio-postgres"
             before = c.exec(fingerprint).stdout
@@ -222,3 +224,9 @@ def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
             assert c.exec(fingerprint).stdout == before  # nosec B101
             report = json.loads(c.exec("aio doctor --json").stdout)
             assert report["app"] == "gbrain-aio"  # nosec B101
+            point = c.exec("aio backup create").stdout.strip()
+            assert point.endswith("-manual")  # nosec B101
+            c.exec(f"aio backup verify {point}")
+            c.exec(f"aio backup restore {point}")
+            c.exec(f"test -s /restore/{point}/postgres/PG_VERSION")
+            c.exec(f"test -s /restore/{point}/state/.aio-postgres")
