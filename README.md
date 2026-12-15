@@ -105,7 +105,7 @@ The new CA template enables `AIO_GENERATE_SECRETS=true`. On an empty database th
 
 Save the Unraid template and any external secrets separately. In Advanced View, map a private writable host folder to `/backups`, outside every data directory. The PostgreSQL service needs traversal permission on the mount. Each recovery point is a full, unencrypted copy including sensitive state. Restrict access, monitor free space and keep independent off-host copies. Use trusted recovery points only. Checksums detect corruption but cannot authenticate the author.
 
-Pause application writes and background jobs during the snapshot. PostgreSQL uses a verified physical backup. Other components are copied separately and can differ in time. Symlinks, special files or changing user files can prevent a backup. Check logs, resolve the cause and retry.
+Pause application writes and background jobs during the snapshot. PostgreSQL uses a verified physical backup. Other components are copied separately and can differ in time. The backup skips live Unix sockets in the service home and Caddy directories. The services recreate those sockets at startup. Symlinks, other special files, sockets in Brain Path or changing user files can prevent a backup. Check logs, resolve the cause and retry.
 
 ```bash
 docker exec gbrain-aio aio backup create
