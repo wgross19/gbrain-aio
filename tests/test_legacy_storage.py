@@ -1,0 +1,60 @@
+import subprocess
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/aio-layout.sh"
+
+
+def run(tmp_path, code):
+    return subprocess.run(
+        ["bash", "-euc", '. "$1"\n' + code, "_", str(LIB)],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        timeout=8,
+    )
+
+
+def test_adopt_never_publishes_partial_copy(tmp_path):
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source/marker").write_text("original")
+    failed = run(tmp_path, "cp() { return 1; }; adopt_tree source dest marker")
+    assert failed.returncode != 0
+    assert not (tmp_path / "dest").exists()
+    assert run(tmp_path, "adopt_tree source dest marker").returncode == 0
+    (tmp_path / "dest/marker").write_text("new")
+    assert run(tmp_path, "adopt_tree source dest marker").returncode == 0
+    assert (tmp_path / "dest/marker").read_text() == "new"
+    assert (tmp_path / "source/marker").read_text() == "original"
+
+
+def test_prior_partial_copy_stops(tmp_path):
+    result = run(
+        tmp_path,
+        "mkdir old new; touch old/marker new/partial; adopt_tree old new marker",
+    )
+    assert result.returncode != 0
+    assert not (tmp_path / "new/marker").exists()
+
+
+def test_select_existing_layout_and_reject_ambiguous_or_damaged(tmp_path):
+    select = "select_layout single split"
+    assert run(tmp_path, select).stdout == ""
+    pg = tmp_path / "single/data/postgres"
+    (pg / "global").mkdir(parents=True)
+    (pg / "PG_VERSION").write_text("17")
+    assert run(tmp_path, select).returncode != 0
+    (pg / "global/pg_control").write_text("test fixture")
+    assert run(tmp_path, select).stdout == "single"
+    (tmp_path / "split").mkdir()
+    (tmp_path / "split/PG_VERSION").write_text("17")
+    assert run(tmp_path, select).returncode != 0
+
+
+def test_refuse_nonempty_invalid_cluster(tmp_path):
+    assert (
+        run(tmp_path, "mkdir old; touch old/.partial; validate_cluster old").returncode
+        != 0
+    )
+    assert (
+        run(tmp_path, "echo 16 > old/PG_VERSION; validate_cluster old").returncode != 0
+    )

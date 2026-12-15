@@ -59,7 +59,7 @@ No `docker exec` required.
 ## Install (Unraid, ~3 min)
 
 1. Install the template
-2. Set `POSTGRES_PASSWORD` (alphanumeric) and `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` (32+ chars)
+2. Keep an existing `POSTGRES_PASSWORD` (alphanumeric) and set `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` (32+ chars)
 3. Leave default appdata paths, set your LAN HTTPS origin, Apply
 4. Wait for init
 5. Open `https://<lan>:3132/admin/`, paste the token, trust the generated CA once
@@ -81,3 +81,22 @@ Back up the brain repo, Postgres data, and Caddy certs under `/mnt/user/appdata/
 ## License
 
 MIT. GBrain under its own upstream license.
+
+## Local diagnostics
+
+Run these commands in an Unraid terminal. Substitute your container name if you changed it.
+
+```bash
+docker exec gbrain-aio aio version
+docker exec gbrain-aio aio config validate
+docker exec gbrain-aio aio doctor
+docker exec gbrain-aio aio diagnostics export > gbrain-aio-diagnostics.json
+```
+
+The configuration check inspects settings and mount presence. Doctor also checks local listeners. A notice is advisory. An error returns a nonzero status. Use `aio doctor --json` for scripts. A listening port does not prove an end-to-end application request, and Docker volumes can be anonymous. Verify host mappings before recreating a container.
+
+The export includes only fixed check names, outcomes and advice. It omits log contents, credentials, host paths and user files. Review the local JSON before sharing it. The command uploads nothing.
+
+## Internal credentials
+
+The new CA template enables `AIO_GENERATE_SECRETS=true`. On an empty database the container saves a generated password in `.aio-postgres` under the application home. Back up hidden files along with the database and retain your saved settings. Older templates and Compose installations can keep supplying their existing password. An explicit value takes precedence on first boot. If credentials are missing for a populated database or differ from a generated file, restore the original settings and matching backup before restarting. Never share these files.

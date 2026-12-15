@@ -204,3 +204,21 @@ def test_worker_process_runs(runtime: DockerRuntime) -> None:
         )
         assert result.returncode == 0  # nosec B101
         assert "jobs supervisor" in result.stdout  # nosec B101
+
+
+@pytest.mark.timeout(300)
+def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
+    import json
+
+    env = {"POSTGRES_PASSWORD": "", "AIO_GENERATE_SECRETS": "true"}
+    with docker_volume("brain-diagnostics") as source:
+        with runtime.container(env_overrides=env, brain_mount=source) as c:
+            c.wait_for_https()
+            fingerprint = "sha256sum /var/lib/gbrain/.aio-postgres"
+            before = c.exec(fingerprint).stdout
+            assert before.strip()  # nosec B101
+            c.restart()
+            c.wait_for_https()
+            assert c.exec(fingerprint).stdout == before  # nosec B101
+            report = json.loads(c.exec("aio doctor --json").stdout)
+            assert report["app"] == "gbrain-aio"  # nosec B101

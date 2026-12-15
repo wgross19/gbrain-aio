@@ -15,6 +15,11 @@ ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889
 ARG S6_OVERLAY_VERSION=3.2.1.0
 
 #checkov:skip=CKV_DOCKER_7:base images are digest-pinned, not 'latest'
+# Build the shared diagnostic CLI from reviewed immutable Fleet source.
+FROM rust:1.97-bookworm@sha256:606f3248aa86ce49e0b98d9e0bbffde042adeb18982320f97bcc218615de1c99 AS aio-diagnostics
+ADD --checksum=sha256:c687f0cfc15a7e62b104120019a3cdd1180ec2bd587c06b5d9eb81f78a0edf8a https://raw.githubusercontent.com/wgross19/aio-fleet/9b0753d5589b43e5a8cc87a081b016609cb24cdb/infra/runtime/aio.rs /build/aio.rs
+RUN AIO_PROFILE=gbrain-aio rustc --edition=2021 -Dwarnings -O -Cstrip=symbols /build/aio.rs -o /build/aio
+
 FROM ${BUN_IMAGE}@${BUN_DIGEST} AS bun
 #checkov:skip=CKV_DOCKER_7:base images are digest-pinned, not 'latest'
 FROM ${CADDY_IMAGE}@${CADDY_DIGEST} AS caddy
@@ -62,9 +67,11 @@ RUN apt-get update \
     postgresql-${POSTGRES_MAJOR}-pgvector \
     postgresql-client-${POSTGRES_MAJOR} \
   && S6_ARCH="$(dpkg --print-architecture)" \
-  && case "${S6_ARCH}" in amd64) S6_UNAME=x86_64 ;; arm64) S6_UNAME=aarch64 ;; *) echo >&2 "unsupported architecture: ${S6_ARCH}"; exit 1 ;; esac \
+  && case "${S6_ARCH}" in amd64) S6_UNAME=x86_64; S6_HASH=8bcbc2cada58426f976b159dcc4e06cbb1454d5f39252b3bb0c778ccf71c9435 ;; arm64) S6_UNAME=aarch64; S6_HASH=c8fd6b1f0380d399422fc986a1e6799f6a287e2cfa24813ad0b6a4fb4fa755cc ;; *) echo >&2 "unsupported architecture: ${S6_ARCH}"; exit 1 ;; esac \
   && curl -fsSL "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" -o /tmp/s6-noarch.tar.xz \
   && curl -fsSL "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_UNAME}.tar.xz" -o /tmp/s6-arch.tar.xz \
+  && echo "42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717e10c5  /tmp/s6-noarch.tar.xz" | sha256sum -c - \
+  && echo "${S6_HASH}  /tmp/s6-arch.tar.xz" | sha256sum -c - \
   && tar -C / -Jxpf /tmp/s6-noarch.tar.xz \
   && tar -C / -Jxpf /tmp/s6-arch.tar.xz \
   && rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz \
@@ -87,6 +94,7 @@ RUN git clone --filter=blob:none "${GBRAIN_REPO}" /tmp/gbrain-src \
   && bun install --frozen-lockfile \
   && chown -R gbrain:users /opt/gbrain 
 
+COPY --from=aio-diagnostics /build/aio /usr/local/bin/aio
 COPY rootfs/ /
 RUN chmod 755 /etc/cont-init.d/* /etc/services.d/*/run /usr/local/bin/* /usr/local/lib/gbrain-aio-lib.sh
 

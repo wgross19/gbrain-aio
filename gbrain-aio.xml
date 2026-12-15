@@ -8,13 +8,14 @@
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/wgross19/gbrain-aio/issues</Support>
+  <ReadMe>https://github.com/wgross19/gbrain-aio#readme</ReadMe>
   <Project>https://github.com/wgross19/gbrain-aio</Project>
   <Overview>GBrain all-in-one for Unraid: a hosted knowledge base and MCP server for AI agents (Hermes Agent, OpenClaw, Codex). One container runs GBrain, PostgreSQL 17 + pgvector, Caddy TLS, and the job supervisor. Agents connect over HTTPS — Postgres is never exposed.
 
 Basic/default setup: follow the five first-run steps below and leave optional advanced fields at their defaults. The container includes PostgreSQL and Caddy TLS, and starts the job supervisor.
 
 First run (details are in each field's help text):
-1. Set Postgres Password and Admin Bootstrap Token.
+1. Set Admin Bootstrap Token. Preserve an existing Postgres password on upgrades.
 2. Set LAN Bind to your host IP. Leave Public URL empty to derive the LAN HTTPS address, unless you use a custom port, DNS name, reverse proxy, or Tailscale origin.
 3. Set Brain Path to an empty folder.
 4. Start, then open https://&lt;lan&gt;:3132/admin/ and paste the token.
@@ -91,7 +92,8 @@ TROUBLESHOOTING AFTER AN UPDATE. Never delete the old container or its images wh
   <Config Name="Brain Path" Target="/source/brain" Default="/mnt/user/my-brain" Mode="rw" Description="Host path to the brain markdown repo. Mounted at the fixed target /source/brain; the source id is fixed to 'brain'. Should be an empty folder (or a git repo) that GBrain will initialize." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/my-brain</Config>
   <Config Name="Session Logs Path" Target="/session-logs" Default="/mnt/user/Unraid-Drive-Flash/session-logs" Mode="ro" Description="Optional. Host folder holding exported agent session transcripts for nightly dream synthesis (mounted read-only at /session-logs)." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/Unraid-Drive-Flash/session-logs</Config>
   <Config Name="Postgres User" Target="POSTGRES_USER" Default="gbrain" Mode="" Description="Postgres superuser. Keep gbrain." Type="Variable" Display="advanced" Required="false" Mask="false">gbrain</Config>
-  <Config Name="Postgres Password" Target="POSTGRES_PASSWORD" Default="" Mode="" Description="REQUIRED. Alphanumeric only (A-Za-z0-9). Secret. Example: mypass123. Generate: head -c 16 /dev/urandom | base64 | tr -d '+/=' | head -c 16" Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="PostgreSQL Password" Target="POSTGRES_PASSWORD" Default="" Mode="" Description="Fresh install only: leave blank to generate an internal password. Keep existing values on upgrades. Use alphanumeric characters and back up appdata before changing storage." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Generate Internal Credentials" Target="AIO_GENERATE_SECRETS" Default="true|false" Mode="" Description="Generate and retain a missing internal password only for an empty database. Existing installations must keep their original credentials. Disable to require an explicit password." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="Postgres DB" Target="POSTGRES_DB" Default="gbrain" Mode="" Description="Postgres database name. Keep gbrain." Type="Variable" Display="advanced" Required="false" Mask="false">gbrain</Config>
   <Config Name="LAN Bind" Target="GBRAIN_LAN_BIND" Default="" Mode="" Description="Your Unraid host LAN IP (e.g. 192.168.1.50). The container binds HTTPS to this IP. This is local-network only, not a public address." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Public URL" Target="GBRAIN_PUBLIC_URL" Default="" Mode="" Description="Optional. Empty = derived from LAN Bind (https://&lt;LAN Bind&gt;:3132). Override only for custom port, DNS-name access, reverse proxy, or a Tailscale origin. Must match how clients actually reach the container." Type="Variable" Display="advanced" Required="false" Mask="false"/>
