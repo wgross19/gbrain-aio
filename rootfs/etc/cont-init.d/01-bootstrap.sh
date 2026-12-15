@@ -2,6 +2,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2312,SC2249 # intentional: log() masks return; case has no default
 set -euo pipefail
+rm -f -- /run/gbrain-aio-bootstrap-ready
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
@@ -206,3 +207,4 @@ fi
 chown gbrain:users "${GBRAIN_HOME_DIR}/runtime.env"
 chmod 600 "${GBRAIN_HOME_DIR}/runtime.env"
 log "runtime env written (password not logged)"
+: >/run/gbrain-aio-bootstrap-ready
