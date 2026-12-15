@@ -4,7 +4,7 @@
 # Mint the self-signed TLS cert. Idempotent: re-mints only when the existing
 # cert's SAN does not yet cover the required entries (LAN IP, extras, tailnet).
 # S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
-if [ -z "${AIO_APPDATA:-}" ] && [ -f /data/aio/data/postgres/PG_VERSION ]; then
+if [[ -z ${AIO_APPDATA-} && -f /data/aio/data/postgres/PG_VERSION ]]; then
 	export AIO_APPDATA=/data/aio
 fi
 set -euo pipefail

@@ -9,7 +9,7 @@ def secret(tmp_path, provided="", key="POSTGRES_PASSWORD"):
     (tmp_path / "cluster").mkdir(exist_ok=True)
     return subprocess.run(  # nosec B603
         [
-            "bash",
+            "/bin/bash",
             "-euc",
             '. "$1"; aio_secret "./$3" "$2" cluster runtime.env "$3"',
             "_",
@@ -26,8 +26,10 @@ def secret(tmp_path, provided="", key="POSTGRES_PASSWORD"):
 
 def test_generate_once_and_refuse_conflicts(tmp_path):
     item = secret(tmp_path)
-    assert item.returncode == 0 and re.fullmatch("[0-9a-f]{64}", item.stdout)  # nosec B101
-    assert (tmp_path / "POSTGRES_PASSWORD").stat().st_mode & 0o777 == 0o600  # nosec B101
+    assert item.returncode == 0  # nosec B101
+    assert re.fullmatch("[0-9a-f]{64}", item.stdout)  # nosec B101
+    mode = (tmp_path / "POSTGRES_PASSWORD").stat().st_mode
+    assert mode & 0o777 == 0o600  # nosec B101
     (tmp_path / "cluster/PG_VERSION").write_text("17")
     assert secret(tmp_path).stdout == item.stdout  # nosec B101
     conflict = secret(tmp_path, "different")

@@ -210,7 +210,7 @@ def test_worker_process_runs(runtime: DockerRuntime) -> None:
 def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
     import json
 
-    env = {"POSTGRES_PASSWORD": "", "AIO_GENERATE_SECRETS": "true"}
+    env = {"POSTGRES_PASSWORD": str(), "AIO_GENERATE_SECRETS": "true"}
     with docker_volume("brain-diagnostics") as source:
         with runtime.container(
             recovery=True, env_overrides=env, brain_mount=source

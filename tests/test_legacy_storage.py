@@ -6,7 +6,7 @@ LIB = Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/aio-layout.sh"
 
 def run(tmp_path, code):
     return subprocess.run(  # nosec B603
-        ["bash", "-euc", '. "$1"\n' + code, "_", str(LIB)],
+        ["/bin/bash", "-euc", '. "$1"\n' + code, "_", str(LIB)],
         cwd=tmp_path,
         text=True,
         capture_output=True,
