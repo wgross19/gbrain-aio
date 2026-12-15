@@ -1,0 +1,13 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+set -eu
+if [[ ${AIO_BACKUP_ENABLED:-false} != true ]]; then
+	exec sleep infinity
+fi
+export AIO_BACKUP_DAILY="${AIO_BACKUP_DAILY:-7}"
+export AIO_BACKUP_WEEKLY="${AIO_BACKUP_WEEKLY:-4}"
+# A bad mount or a busy database should never cause a rapid restart loop.
+if ! /usr/local/bin/aio backup schedule; then
+	echo "Backup unavailable. Check /backups, free space and service health. Retrying in 15 minutes." >&2
+	exec sleep 900
+fi

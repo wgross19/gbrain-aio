@@ -3,7 +3,16 @@
 # shellcheck disable=SC2312  # intentional: log() masks the SAN capture return
 # Mint the self-signed TLS cert. Idempotent: re-mints only when the existing
 # cert's SAN does not yet cover the required entries (LAN IP, extras, tailnet).
+# S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
+if [[ -z ${AIO_APPDATA-} && -f /data/aio/data/postgres/PG_VERSION ]]; then
+	export AIO_APPDATA=/data/aio
+fi
 set -euo pipefail
+# s6 can continue other legacy init scripts after a bootstrap error.
+if [[ ! -f /run/gbrain-aio-bootstrap-ready ]]; then
+	echo "Bootstrap incomplete. Check the earlier configuration error. Storage initialization skipped." >&2
+	exit 64
+fi
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 

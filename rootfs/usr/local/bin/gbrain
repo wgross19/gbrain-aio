@@ -3,6 +3,10 @@
 # database URL under the single appdata root first, then the legacy split path.
 # shellcheck shell=sh
 # shellcheck disable=SC1090,SC1091,SC2154
+# S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
+if [ -z "${AIO_APPDATA-}" ] && [ -f /data/aio/data/postgres/PG_VERSION ]; then
+	export AIO_APPDATA=/data/aio
+fi
 if [ -f "${AIO_APPDATA}/gbrain-home/runtime.env" ]; then
 	set -a
 	. "${AIO_APPDATA}/gbrain-home/runtime.env"

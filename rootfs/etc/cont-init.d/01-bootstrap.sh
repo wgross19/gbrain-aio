@@ -2,49 +2,44 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2312,SC2249 # intentional: log() masks return; case has no default
 set -euo pipefail
+rm -f -- /run/gbrain-aio-bootstrap-ready
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
 # Option B: fixed mount target + neutral source id (source_path/source_name
 # in the lib are the single source of truth for downstream consumers).
 SOURCE_PATH="/source/brain"
+# Early templates used /my-brain. Do not change or copy the host directory.
+if [[ -d /my-brain && ! -e ${SOURCE_PATH} && ! -L ${SOURCE_PATH} ]]; then
+	mkdir -p /source
+	ln -s /my-brain "${SOURCE_PATH}"
+fi
+# shellcheck disable=SC1091
+. /usr/local/lib/aio-layout.sh
 # --- Single appdata root: AIO_APPDATA (container path of the one host mount) --
 # Defaults preserve the legacy split layout when AIO_APPDATA is not set.
 AIO_APPDATA="${AIO_APPDATA-}"
+if [[ -z ${AIO_APPDATA} ]]; then
+	AIO_APPDATA="$(select_layout /data/aio /data/postgres)"
+fi
 if [[ -n ${AIO_APPDATA} ]]; then
 	POSTGRES_DATA="${AIO_APPDATA}/data/postgres"
 	GBRAIN_HOME_DIR="${AIO_APPDATA}/gbrain-home"
 	CADDY_CERTS="${AIO_APPDATA}/caddy"
-	# One-time data adoption: an existing install upgrading to the single-root
-	# layout keeps its data. Copy only when the legacy location has content and
-	# the new location does not (idempotent; never overwrites live data).
-	if [[ -d /var/lib/gbrain && ! -d ${GBRAIN_HOME_DIR}/.gbrain && -d /var/lib/gbrain/.gbrain ]]; then
-		log "migrating gbrain-home -> ${GBRAIN_HOME_DIR}"
-		mkdir -p "${GBRAIN_HOME_DIR}"
-		if ! cp -a /var/lib/gbrain/. "${GBRAIN_HOME_DIR}/"; then
-			log "warn: gbrain-home migration incomplete"
-		fi
+	# Copy through staging while migrating gbrain-home, PostgreSQL and TLS.
+	if [[ ! -e ${POSTGRES_DATA}/PG_VERSION ]]; then
+		validate_cluster /data/postgres
 	fi
-	if [[ -d /data/postgres && ! -s ${POSTGRES_DATA}/PG_VERSION ]]; then
-		log "migrating postgres data -> ${POSTGRES_DATA}"
-		mkdir -p "${POSTGRES_DATA}"
-		if ! cp -a /data/postgres/. "${POSTGRES_DATA}/"; then
-			log "warn: postgres migration incomplete"
-		fi
-	fi
-	if [[ -d /config/caddy/certs && ! -s ${CADDY_CERTS}/certs/cert.pem ]]; then
-		log "migrating caddy certs -> ${CADDY_CERTS}"
-		mkdir -p "${CADDY_CERTS}"
-		if ! cp -a /config/caddy/. "${CADDY_CERTS}/"; then
-			log "warn: caddy migration incomplete"
-		fi
-	fi
+	adopt_tree /var/lib/gbrain "${GBRAIN_HOME_DIR}" .gbrain
+	adopt_tree /data/postgres "${POSTGRES_DATA}" PG_VERSION
+	adopt_tree /config/caddy "${CADDY_CERTS}" certs/cert.pem
 else
 	POSTGRES_DATA="/data/postgres"
 	GBRAIN_HOME_DIR="/var/lib/gbrain"
 	CADDY_CERTS="/config/caddy"
 fi
 
+validate_cluster "${POSTGRES_DATA}"
 install -d -m 0755 "${GBRAIN_HOME_DIR}" "${POSTGRES_DATA}" /run/postgresql "${CADDY_CERTS}/certs"
 chown -R postgres:postgres "${POSTGRES_DATA}" /run/postgresql
 chown -R gbrain:users "${GBRAIN_HOME_DIR}"
@@ -68,6 +63,12 @@ if [[ -d ${SOURCE_PATH} ]]; then
 	fi
 fi
 
+# shellcheck disable=SC1091
+. /usr/local/lib/aio-credentials.sh
+if [[ ${AIO_GENERATE_SECRETS:-false} == true || -e "${GBRAIN_HOME_DIR}/.aio-postgres" ]]; then
+	POSTGRES_PASSWORD="$(aio_secret "${GBRAIN_HOME_DIR}/.aio-postgres" "${POSTGRES_PASSWORD-}" "${POSTGRES_DATA}" "${GBRAIN_HOME_DIR}/runtime.env" POSTGRES_PASSWORD)"
+	export POSTGRES_PASSWORD
+fi
 if [[ -z ${POSTGRES_PASSWORD-} ]]; then
 	log "error: POSTGRES_PASSWORD is required"
 	exit 64
@@ -143,6 +144,7 @@ fi
 
 umask 077
 cat >"${GBRAIN_HOME_DIR}/runtime.env" <<EOF
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 DATABASE_URL=${ENCODED_URL}
 GBRAIN_DATABASE_URL=${ENCODED_URL}
 GBRAIN_HOME=${GBRAIN_HOME_DIR}
@@ -205,3 +207,4 @@ fi
 chown gbrain:users "${GBRAIN_HOME_DIR}/runtime.env"
 chmod 600 "${GBRAIN_HOME_DIR}/runtime.env"
 log "runtime env written (password not logged)"
+: >/run/gbrain-aio-bootstrap-ready

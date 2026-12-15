@@ -161,6 +161,7 @@ class DockerRuntime:
         self,
         *,
         env_overrides: dict[str, str] | None = None,
+        recovery: bool = False,
         brain_mount: str | None = None,
     ) -> Iterator["ContainerHandle"]:
         suffix = uuid.uuid4().hex[:10]
@@ -194,6 +195,8 @@ class DockerRuntime:
                 env.update(env_overrides)
             for key, value in env.items():
                 command.extend(["-e", f"{key}={value}"])
+            if recovery:
+                command.extend(["--tmpfs", "/backups", "--tmpfs", "/restore"])
             command.append(self.image_tag)
             run_command(command)
             handle = ContainerHandle(
