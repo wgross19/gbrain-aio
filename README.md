@@ -2,7 +2,7 @@
 
 Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and MCP server. One container includes PostgreSQL, Caddy and the background services.
 
-**Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version.
+**Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version. If your saved template includes `SOURCE_NAME` or `/my-brain`, [check the registered source](docs/upgrading.md#early-source-names) before changing any mappings.
 
 **New installation?** Use the [published Community Applications listing](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml). The [source template](gbrain-aio.xml) contains changes that can precede distribution. The published listing currently requires a password.
 
