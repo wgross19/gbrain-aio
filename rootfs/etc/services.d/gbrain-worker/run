@@ -7,8 +7,7 @@ set -euo pipefail
 
 load_runtime
 wait_postgres
-# Wait for first-boot config.json so this supervisor cannot create a
-# default 1280-d schema before init writes embeddinggemma 768.
+# Never race native init or run work during writer recovery.
 wait_config
 
 exec gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" \

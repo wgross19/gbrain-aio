@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -190,6 +191,37 @@ def test_mounted_brain_path_is_visible(runtime: DockerRuntime) -> None:
             # Bootstrap chowns it to BRAIN_UID:BRAIN_GID (99:100).
             result = c.exec("stat -c '%u:%g' /source/brain")
             assert result.stdout.strip() == "99:100"  # nosec B101
+            assert (
+                c.read_text("/run/gbrain-aio/source").strip() == "default"
+            )  # nosec B101
+            assert not c.path_exists("/run/gbrain-aio/scheduled")  # nosec B101
+            config = json.loads(c.read_text("/var/lib/gbrain/.gbrain/config.json"))
+            assert config["embedding_model"] == "ollama:embeddinggemma"  # nosec B101
+            assert config["embedding_dimensions"] == 768  # nosec B101
+            assert (
+                "chat_model" not in config and "expansion_model" not in config
+            )  # nosec B101
+            c.exec(
+                "cmp /source/.gbrain-owner-*.json "
+                "/var/lib/gbrain/.gbrain/persistence/source-parent-reservation.json"
+            )
+            for _ in range(90):
+                status = c.exec(
+                    "cat /var/lib/gbrain/.gbrain/aio-status.json", check=False
+                )
+                if (
+                    status.returncode == 0
+                    and json.loads(status.stdout)["state"] == "waiting_for_ollama"
+                ):
+                    break
+                time.sleep(1)
+            else:
+                pytest.fail(
+                    "Service answered, but deferred provider state was never recorded"
+                )
+            assert c.path_exists(
+                "/var/lib/gbrain/.gbrain/need-first-sync"
+            )  # nosec B101
 
 
 # --- 11. Worker startup does not silently fail --------------------------------
@@ -206,10 +238,52 @@ def test_worker_process_runs(runtime: DockerRuntime) -> None:
         assert "jobs supervisor" in result.stdout  # nosec B101
 
 
+def _backup_after_sync(c: ContainerHandle) -> str:
+    # HTTP readiness precedes the source sync and first diagnostic. Require
+    # a new status from this boot. A saved status alone can predate restart.
+    for _ in range(90):
+        status = c.exec(
+            "cd /var/lib/gbrain/.gbrain && test aio-status.json -nt /run/gbrain-aio/ready "
+            "&& test ! -e need-graph-backfill && test ! -e need-first-doctor "
+            "&& cat aio-status.json",
+            check=False,
+        )
+        if status.returncode == 0:
+            data = json.loads(status.stdout)
+            if (
+                data.get("source") == "default"
+                and data["state"] == "waiting_for_ollama"
+            ):
+                break
+        time.sleep(1)
+    else:
+        pytest.fail("First sync and startup diagnostics did not settle after restart")
+
+    # Never accept an incomplete point. Only a detected live change permits a
+    # fresh snapshot, with the same bounded retry used by the restore rehearsal.
+    for attempt in range(3):
+        result = c.exec("aio backup create", check=False)
+        if result.returncode == 0:
+            return result.stdout.strip()
+        if "Files changed during copy" in result.stderr and attempt < 2:
+            time.sleep(15)
+            continue
+        for reason in (
+            "Files changed during copy",
+            "Linked or special file found",
+            "No persistent brain mount",
+            "Recovery point already exists",
+            "pg_basebackup",
+            "pg_verifybackup",
+        ):
+            if reason in result.stderr:
+                pytest.fail("Backup failed during the recovery test: " + reason)
+        pytest.fail(f"Backup failed with exit code {result.returncode}")
+    pytest.fail("No verified backup point")
+
+
 @pytest.mark.timeout(300)
 def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
-    import json
-
     env = {"POSTGRES_PASSWORD": str(), "AIO_GENERATE_SECRETS": "true"}
     with docker_volume("brain-diagnostics") as source:
         with runtime.container(
@@ -224,7 +298,7 @@ def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
             assert c.exec(fingerprint).stdout == before  # nosec B101
             report = json.loads(c.exec("aio doctor --json").stdout)
             assert report["app"] == "gbrain-aio"  # nosec B101
-            point = c.exec("aio backup create").stdout.strip()
+            point = _backup_after_sync(c)
             assert point.endswith("-manual")  # nosec B101
             c.exec(f"aio backup verify {point}")
             c.exec(f"aio backup restore {point}")

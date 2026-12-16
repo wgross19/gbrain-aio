@@ -4,6 +4,8 @@ The application suite covers lifecycle and policy. See the [release qualificatio
 
 ## Layout
 
+- `tests/test_native_setup.py` exercises provider choices, source binding, interruption, recovery and vector coverage. Run `python -m pytest tests/test_*.py` for the local suite. Use the [first-boot verification matrix](../docs/self-sufficient-spec.md#release-verification) for the additional database and container work.
+
 - `tests/test_legacy_storage.py`, `tests/test_credentials.py` and `tests/test_xml_env_contract.py` cover layout checks, credential handling and the XML contract.
 - `tests/test_dockerfile_policy.py` — static checks (no Docker). Verifies the
   security invariants in `compose.yaml`, `Dockerfile`, and `rootfs/`: Postgres

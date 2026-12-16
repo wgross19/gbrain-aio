@@ -2,14 +2,19 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2312,SC2249 # intentional: log() masks return; case has no default
 set -euo pipefail
-rm -f -- /run/gbrain-aio-bootstrap-ready
+rm -f -- /run/gbrain-aio-bootstrap-ready /run/gbrain-aio-runtime.env
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
-# Option B: fixed mount target + neutral source id (source_path/source_name
-# in the lib are the single source of truth for downstream consumers).
+# Keep the mount target stable. The saved database identifies its source.
+install -d -m 0700 -o gbrain -g users /run/gbrain-aio
+rm -f -- /run/gbrain-aio/{ready,scheduled,source,path}
 SOURCE_PATH="/source/brain"
 # Early templates used /my-brain. Do not change or copy the host directory.
+if [[ -d /my-brain && -d ${SOURCE_PATH} && ! /my-brain -ef ${SOURCE_PATH} ]]; then
+	log "Ambiguous brain mounts. Supply only the original one."
+	exit 64
+fi
 if [[ -d /my-brain && ! -e ${SOURCE_PATH} && ! -L ${SOURCE_PATH} ]]; then
 	mkdir -p /source
 	ln -s /my-brain "${SOURCE_PATH}"
@@ -40,6 +45,10 @@ else
 fi
 
 validate_cluster "${POSTGRES_DATA}"
+if [[ -e ${GBRAIN_HOME_DIR}/.gbrain/config.json && ! -s ${POSTGRES_DATA}/PG_VERSION ]]; then
+	log "GBrain home exists without its PostgreSQL cluster. Restore matching storage."
+	exit 64
+fi
 install -d -m 0755 "${GBRAIN_HOME_DIR}" "${POSTGRES_DATA}" /run/postgresql "${CADDY_CERTS}/certs"
 chown -R postgres:postgres "${POSTGRES_DATA}" /run/postgresql
 chown -R gbrain:users "${GBRAIN_HOME_DIR}"
@@ -52,15 +61,13 @@ if [[ -d ${SOURCE_PATH} ]]; then
 		exit 64
 		;;
 	esac
-	chown -R "${BRAIN_UID}:${BRAIN_GID}" "${SOURCE_PATH}" || log "warn: could not chown ${SOURCE_PATH}"
-	git config --system --add safe.directory '*' || true
-	gosu gbrain env HOME="${GBRAIN_HOME_DIR}" git config --global --add safe.directory '*' || true
-	if [[ -f "${GBRAIN_HOME_DIR}/.gbrain/persistence/source-parent-reservation.json" ]]; then
-		cp -f "${GBRAIN_HOME_DIR}/.gbrain/persistence/source-parent-reservation.json" \
-			"/source/.gbrain-owner-666f24e3cc25cba9dbec41afea20ea7f7265a0c3878c3ed7d813626e1cb65bda.json"
-		chown "${BRAIN_UID}:${BRAIN_GID}" "/source/.gbrain-owner-666f24e3cc25cba9dbec41afea20ea7f7265a0c3878c3ed7d813626e1cb65bda.json" || true
-		chmod 600 "/source/.gbrain-owner-666f24e3cc25cba9dbec41afea20ea7f7265a0c3878c3ed7d813626e1cb65bda.json" || true
+	# The parent contains GBrain's private writer reservation. Give it to
+	# the service account, never recursively change a populated library.
+	install -d -m 0700 -o gbrain -g users /source
+	if [[ ! -L ${SOURCE_PATH} && -z $(find "${SOURCE_PATH}" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
+		chown "${BRAIN_UID}:${BRAIN_GID}" "${SOURCE_PATH}"
 	fi
+	git config --system --replace-all safe.directory "${SOURCE_PATH}"
 fi
 
 # shellcheck disable=SC1091
@@ -79,6 +86,13 @@ case "${POSTGRES_PASSWORD}" in
 	exit 64
 	;;
 esac
+
+for identifier in "${POSTGRES_USER:-gbrain}" "${POSTGRES_DB:-gbrain}"; do
+	if [[ ! ${identifier} =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+		log "Invalid local PostgreSQL identifier."
+		exit 64
+	fi
+done
 
 ENCODED_URL="$(
 	POSTGRES_USER="${POSTGRES_USER:-gbrain}" \
@@ -135,44 +149,49 @@ fi
 export TS_DERIVED_DNS_NAME="${TS_NAME-}"
 export TS_DERIVED_IP="${TS_IP-}"
 
+# Read the legacy redirect as data. Never evaluate settings as shell code.
+ENDPOINT="$(gosu gbrain python3 -I /usr/local/lib/gbrain_settings.py "${GBRAIN_HOME_DIR}")"
+OLLAMA_URL="${ENDPOINT#*:}"
 TOGETHER_KEY="${TOGETHER_API_KEY-}"
-if [[ -n ${OLLAMA_BASE_URL-} && -z ${TOGETHER_KEY} ]]; then
-	# The ollama recipe requires no key; this placeholder only satisfies the
-	# gateway's together-recipe key check in legacy CHAT_PROVIDER=together mode.
+if [[ ${ENDPOINT%%:*} == 1 && -z ${TOGETHER_KEY} ]]; then
 	TOGETHER_KEY=ollama
 fi
 
 umask 077
-cat >"${GBRAIN_HOME_DIR}/runtime.env" <<EOF
-POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-DATABASE_URL=${ENCODED_URL}
-GBRAIN_DATABASE_URL=${ENCODED_URL}
-GBRAIN_HOME=${GBRAIN_HOME_DIR}
-PGDATA=${POSTGRES_DATA}
-CERT_DIR=${CADDY_CERTS}/certs
-AIO_APPDATA=${AIO_APPDATA-}
-GBRAIN_HTTP_PORT=${GBRAIN_HTTP_PORT:-3131}
-GBRAIN_HTTP_BIND=${GBRAIN_HTTP_BIND:-127.0.0.1}
-GBRAIN_LAN_BIND=${GBRAIN_LAN_BIND}
-OLLAMA_API_KEY=${OLLAMA_API_KEY-}
-GBRAIN_PUBLIC_URL=${PUBLIC_URL}
-CHAT_PROVIDER=${CHAT_PROVIDER-}
-CHAT_MODEL=${CHAT_MODEL:-deepseek-v4-flash:cloud}
-TOGETHER_API_KEY=${TOGETHER_KEY}
-EMBEDDING_MODEL=${EMBEDDING_MODEL-}
-EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS-}
-SCHEMA_PACK=${SCHEMA_PACK-}
-AUTOPILOT_INTERVAL=${AUTOPILOT_INTERVAL:-1800}
-DREAM_AT=${DREAM_AT:-02:00}
-DOCTOR_DAY=${DOCTOR_DAY:-monday}
-DOCTOR_AT=${DOCTOR_AT:-06:00}
-TS_SOCKET=${TS_SOCKET:-/var/run/tailscale/tailscaled.sock}
-TS_DERIVED_DNS_NAME=${TS_DERIVED_DNS_NAME-}
-TS_DERIVED_IP=${TS_DERIVED_IP-}
-CERT_EXTRA_DNS=${CERT_EXTRA_DNS-}
-CERT_EXTRA_IPS=${CERT_EXTRA_IPS-}
-GBRAIN_EXTRA_CONFIG=${GBRAIN_EXTRA_CONFIG-}
-EOF
+RT="$(mktemp /run/gbrain-aio-runtime.XXXXXXXX)"
+trap 'rm -f -- "$RT"' EXIT
+runtime() { printf '%s=%q\n' "$1" "$2"; }
+{
+	runtime POSTGRES_PASSWORD "${POSTGRES_PASSWORD}"
+	runtime DATABASE_URL "${ENCODED_URL}"
+	runtime GBRAIN_DATABASE_URL "${ENCODED_URL}"
+	runtime GBRAIN_HOME "${GBRAIN_HOME_DIR}"
+	runtime PGDATA "${POSTGRES_DATA}"
+	runtime CERT_DIR "${CADDY_CERTS}/certs"
+	runtime AIO_APPDATA "${AIO_APPDATA-}"
+	runtime GBRAIN_HTTP_PORT "${GBRAIN_HTTP_PORT:-3131}"
+	runtime GBRAIN_HTTP_BIND "${GBRAIN_HTTP_BIND:-127.0.0.1}"
+	runtime GBRAIN_LAN_BIND "${GBRAIN_LAN_BIND}"
+	runtime OLLAMA_BASE_URL "${OLLAMA_URL}"
+	runtime OLLAMA_API_KEY "${OLLAMA_API_KEY-}"
+	runtime GBRAIN_PUBLIC_URL "${PUBLIC_URL}"
+	runtime CHAT_PROVIDER "${CHAT_PROVIDER-}"
+	runtime CHAT_MODEL "${CHAT_MODEL-}"
+	runtime TOGETHER_API_KEY "${TOGETHER_KEY}"
+	runtime EMBEDDING_MODEL "${EMBEDDING_MODEL-}"
+	runtime EMBEDDING_DIMENSIONS "${EMBEDDING_DIMENSIONS-}"
+	runtime SCHEMA_PACK "${SCHEMA_PACK-}"
+	runtime AUTOPILOT_INTERVAL "${AUTOPILOT_INTERVAL:-1800}"
+	runtime DREAM_AT "${DREAM_AT:-02:00}"
+	runtime DOCTOR_DAY "${DOCTOR_DAY:-monday}"
+	runtime DOCTOR_AT "${DOCTOR_AT:-06:00}"
+	runtime TS_SOCKET "${TS_SOCKET:-/var/run/tailscale/tailscaled.sock}"
+	runtime TS_DERIVED_DNS_NAME "${TS_DERIVED_DNS_NAME-}"
+	runtime TS_DERIVED_IP "${TS_DERIVED_IP-}"
+	runtime CERT_EXTRA_DNS "${CERT_EXTRA_DNS-}"
+	runtime CERT_EXTRA_IPS "${CERT_EXTRA_IPS-}"
+	runtime GBRAIN_EXTRA_CONFIG "${GBRAIN_EXTRA_CONFIG-}"
+} >"${RT}"
 
 # --- GBRAIN_EXTRA_ENV: env-only passthrough (closes the env-only gap) -------
 # Comma-separated KEY=VALUE pairs appended to runtime.env. Allowlist-only:
@@ -197,14 +216,17 @@ if [[ -n ${EXTRA_ENV} ]]; then
 			exit 64
 			;;
 		esac
-		if printf '%s' "${pair}" | grep -q '[[:space:]]'; then
+		if [[ ${pair} =~ [[:space:]] ]]; then
 			log "error: GBRAIN_EXTRA_ENV refused (contains whitespace): ${KEY}"
 			exit 64
 		fi
-		printf '%s\n' "${pair}" >>"${GBRAIN_HOME_DIR}/runtime.env"
+		[[ ${pair} == *=* ]] || exit 64
+		runtime "${KEY}" "${pair#*=}" >>"${RT}"
 	done
 fi
-chown gbrain:users "${GBRAIN_HOME_DIR}/runtime.env"
-chmod 600 "${GBRAIN_HOME_DIR}/runtime.env"
+# Root services use only this root-owned copy. Keep the existing persistent
+# file for CLI invocations, diagnostics and compatibility with older images.
+mv -fT "${RT}" /run/gbrain-aio-runtime.env
+install -o gbrain -g users -m 0600 /run/gbrain-aio-runtime.env "${GBRAIN_HOME_DIR}/runtime.env"
 log "runtime env written (password not logged)"
 : >/run/gbrain-aio-bootstrap-ready

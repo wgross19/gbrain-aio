@@ -1,195 +1,72 @@
-# Spec — Self-sufficient gbrain-aio
+# GBrain first boot and recovery
 
-This is a historical design record for commit `48bebe3` on September 11, 2026. Its field list and first-boot assumptions are specific to that revision. For current behavior use the [configuration guide](customization-guide.md), [storage checks](../rootfs/usr/local/lib/aio-layout.sh) and [update and recovery instructions](upgrading.md).
+This describes the source build. Check the [release notes](https://github.com/wgross19/gbrain-aio/releases) and installed template before relying on new behavior. Follow the [upgrade guide](upgrading.md) for an existing brain.
 
-Goal: a new Unraid user fills the template, clicks Apply, and the container starts healthy, indexes the mounted brain (fresh OR preexisting), and keeps itself fresh. No Hermes cron and no `docker exec` required for default maintenance.
+## Setup order
 
-## Product rules
+1. Bootstrap selects consolidated or split storage, keeps required secrets and TLS material, and writes quoted runtime settings. The parent of `/source/brain` must permit GBrain to store a private reservation. Existing document ownership is preserved. The service uses UID 99 and GID 100.
+2. After PostgreSQL and pgvector respond, [the setup helper](../rootfs/usr/local/lib/gbrain_setup.py) checks for existing state. A database with missing configuration or a home without its original database stops setup. Native CLI calls run under the service account.
+3. A new install records its choices and mount identity in `.gbrain/aio-setup.json`. GBrain initializes using the protected database URL from the environment, the schema pack and [explicit model options](customization-guide.md). The wrapper can resume its own interrupted setup. Restore original choices and mounts if they changed. Do not delete the journal to retry.
+4. On a new empty mount, `--content-root /source/brain --git` creates the native `default`. A populated folder is registered separately as `brain` with `--no-federated`. The wrapper never stages every file or creates an artificial empty commit. Native sync can normalize front matter. For Git use a repository with tracked content. A new plain folder containing files [waits for review](#review-a-plain-folder-before-import) before automatic sync. In a plain folder, deletion of a file can leave a page in the index. Without a document mount a fresh CLI-only instance uses its internal source.
+5. On first setup the wrapper selects the write destination explicitly. It applies the EmbeddingGemma query prefix with its trailing space, the MCP gates and any requested advanced settings. No chat tiers are selected by the wrapper for an embedding URL. Use both chat fields to opt in. On later starts, the saved choices and grants win.
+6. The wrapper checks native writer status. The saved reservation must match the root stamp, database, host and worktree. Only exact matching bytes may be restored. A copied directory still needs native recovery. No automatic claim, transfer, ID change, federation change or model migration occurs.
+7. Setup signals the worker and enabled schedules only after successful verification. HTTP starts independently of the first-index work. The supervised [index service](../rootfs/etc/services.d/gbrain-index/run) waits for HTTP and runs [source-scoped sync](../rootfs/usr/local/lib/gbrain_index.py). A failed sync retains the marker. Graph extraction follows verified sync. The weekly doctor continues independently.
 
-0. Single appdata root: one host mount `AIO_APPDATA` (default `/mnt/user/appdata/gbrain-aio` → `/data/aio`). Postgres data, gbrain-home, and Caddy certs are sub-folders created by bootstrap. Do not assume every split installation can be adopted. The current bootstrap can reject ambiguous, incompatible or incomplete destinations. Preserve the original layout and verify an isolated restore.
+## Review a plain folder before import
 
-1. Generic template only. No homelab IPs, repo names, or operator-specific comments.
-2. Empty optional fields mean off; script defaults apply when a field is empty.
-3. File-plane `config.json` is canonical. Do not rely on `gbrain config set` for durable defaults (DB plane is shadowed).
-4. Chat-gated phases run only when a chat model is configured. Keyless installs stay free.
-5. Never force-push git. Never block HTTPS serve on a long first sync.
-6. One origin, one input: `GBRAIN_LAN_BIND` is the only required network value; `GBRAIN_PUBLIC_URL` derives from it unless explicitly overridden.
-7. Key fields exist only for providers whose recipes require keys. Ollama needs no key; its key value is script-managed.
-8. Provider base URLs are hardcoded upstream for hosted providers. Local endpoints (`OLLAMA_BASE_URL`) are the only user-fillable endpoint. `provider_base_urls` is denylisted from `GBRAIN_EXTRA_CONFIG` (mount safety).
+On a **new installation**, back up the entire folder, including hidden files, before mounting it. Prefer a separate working copy of your documents. GBrain registers `brain` and writes ownership metadata during setup. If the folder already contained files and has no Git repository, automatic indexing, the worker and scheduled tasks wait. HTTP is available. Keep other clients disconnected and avoid manual writes during review.
 
-## Runtime trigger model (XML → env → runtime)
+If this was supposed to be an upgrade, stop and [check the original storage](upgrading.md). Only continue for a deliberate new import with `awaiting_import` in `aio-status.json`. Substitute your container name in these commands.
 
-Unraid XML `<Config Type="Variable">` → container env → `01-bootstrap.sh` (derivation, validation, `runtime.env`) → file-plane `config.json` (via `gbrain-merge-file-config`) + s6 services.
+1. Confirm the path, writer and proposed import counts. A dry run does not show the exact file edits.
 
-Precedence: explicit env (XML) > existing `config.json` values on existing brains > script defaults. `GBRAIN_EXTRA_CONFIG` entries apply last inside the merge engine and beat the built-in flags for the same key (but known non-extra flags keep their defaults when not passed).
+   ```bash
+   docker exec gbrain-aio gosu gbrain gbrain sources list --json
+   docker exec gbrain-aio gosu gbrain gbrain sources writer status brain --json
+   docker exec gbrain-aio gosu gbrain gbrain sync --source brain --no-pull --dry-run --no-embed --no-extract --json
+   ```
 
-## In-container schedule
+2. Verify your backup. Native sync can add or rewrite Markdown front matter, including the title and type. An empty Ollama URL does not prevent file changes. Leave the import paused if you need the originals unchanged. To allow the first import and subsequent indexing, run these commands once.
 
-| Job             | When                                                      | Command / process                                                                |
-| --------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Jobs supervisor | always                                                    | existing `gbrain-worker` (`gbrain jobs supervisor --nice`)                       |
-| Autopilot       | every `AUTOPILOT_INTERVAL` (default 1800s)                | s6 longrun: `gbrain autopilot --repo /source/brain --no-worker`                  |
-| Dream           | nightly at `DREAM_AT` (default 02:00)                     | `gbrain dream --dir /source/brain` (wait on cycle lock)                          |
-| Doctor          | weekly on `DOCTOR_DAY` at `DOCTOR_AT` (default Mon 06:00) | `gbrain doctor --json` → `~/.gbrain/last-doctor.json`; remediate only if cap set |
-| Git push        | after a **successful autopilot-cycle**                    | only if `BRAIN_GIT_PUSH_URL` is set                                              |
+   ```bash
+   docker exec gbrain-aio /usr/local/bin/gbrain-first-boot --accept-plain-import
+   docker restart gbrain-aio
+   ```
 
-Autopilot interval defaults to 30 minutes (upstream's default is 5 minutes — a documented deviation, now overridable). Dream and doctor defaults match the official gbrain cron guide. Dream waits if an autopilot-cycle holds the lock.
+3. Check the status below, inspect a sample file against your backup and retrieve a known page using a client with the intended grant.
 
-## 1. First-boot init
+## Checking first-index progress
 
-Trigger: `/var/lib/gbrain/.gbrain/config.json` is missing.
+Read `.gbrain/aio-status.json` in GBrain home. For consolidated storage this is `gbrain-home/.gbrain/aio-status.json` inside Appdata Root. In the legacy split layout use the GBrain home volume. This is a first-index receipt, not a continuous monitor.
 
-Do this, then start or continue serve. Do **not** block HTTP on indexing.
+| State                                            | What to do                                                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `awaiting_import`                                | Automatic import of a populated plain folder is paused. [Review it first](#review-a-plain-folder-before-import).                                       |
+| `syncing`, `checking_provider`, `embedding`      | Wait for the first pass. Avoid changing the folder or provider during import.                                                                          |
+| `waiting_for_ollama`                             | The model identity is reserved. Install the selected model, set the endpoint and restart. This can send the selected library to that endpoint.         |
+| `keyword_only`                                   | Intentional keyword mode. Verify keyword search. Plan any future model change separately.                                                              |
+| `empty`                                          | Provider probe passed, with no eligible text chunks yet. Add a test note, sync and check it.                                                           |
+| `indexed`                                        | The first pass verified text vector coverage and width on that source. Run a known-document search with the intended credential.                       |
+| `existing_configuration`, `legacy_sync_complete` | Existing configuration was preserved or an older pending sync was processed. Check the saved model and retrieval independently.                        |
+| `index_incomplete`                               | Check source status and the embedding provider. Resolve holds or failed jobs before restarting. A failed attempt cannot clear the pending marker.      |
+| `unregistered_mount`                             | A previous wrapper left only the internal brain registered. Pause clients and inspect the actual page locations. The external mount remains untouched. |
+| `recovery_required`                              | Automatic work is paused. Inspect native writer status and the original reservation before admitting writes.                                           |
 
-1. Wait for Postgres + `vector` extension.
-2. `gbrain init --url $DATABASE_URL --embedding-model ${EMBEDDING_MODEL:-ollama:embeddinggemma} --embedding-dimensions ${EMBEDDING_DIMENSIONS:-768} --non-interactive`.
-3. If `/source/brain` exists and is not a git repo: `git init` and an initial commit as uid 99 / gid users.
-4. `git config --global --add safe.directory /source/brain`.
-5. `gbrain sources add brain --path /source/brain --name brain` and federate the source.
-6. Set file-plane `sync.repo_path` to `/source/brain`.
-7. `gbrain schema use ${SCHEMA_PACK:-gbrain-everything}`.
-8. Write model routing (section 4) + `GBRAIN_EXTRA_CONFIG` into `config.json`.
-9. Mark `need-first-sync`, `need-first-doctor`, `need-graph-backfill`; enqueue a source-scoped **sync** job for the worker after serve is up; launch `gbrain-first-sync-post` detached.
+If setup itself stops, read the earliest startup diagnostic and compare the mounted home, document path and database against your backup. An earlier receipt may still be present. HTTPS health alone cannot verify the selected writer or retrieval. Use these checks from a private terminal. Substitute the actual container and ID.
 
-Idempotent: if `config.json` exists, skip init. Re-register/federate only if the source is missing. Markers are only created on the init path, so existing installs never re-run one-shots.
-
-## 1b. First-boot one-shots (docs Steps 3/4.5/9)
-
-`gbrain-first-sync-post` (detached from `gbrain-http/run`):
-
-1. **First-boot doctor receipt**: one `gbrain doctor --json` → `last-doctor.json` once serve is healthy. Exam only.
-2. **Graph backfill**: waits for the recorded first-sync job to finish (or a 120s grace), then runs `gbrain extract links --source db --source-id brain` and `gbrain extract timeline --source db --source-id brain`. Both upstream commands are idempotent:
-   - **Preexisting repo** (XML brain path mapped to an existing share): populates `links` + `timeline_entries` per upstream Step 4.5 without waiting for pages to change.
-   - **Fresh repo**: converges as no-ops; auto-link populates as pages are written.
-3. Marker-gated: runs once per brain. Restarts are no-ops. Failed sync → warning logged, markers persist for the next boot.
-
-## 2. Jobs supervisor
-
-Keep the current `gbrain-worker` s6 service. No behavior change.
-
-Autopilot must use `--no-worker` so it does not spawn a second worker.
-
-## 3. Autopilot s6 service
-
-Start with the container. Wait for Postgres and `config.json`. Then:
-
-```text
-gbrain autopilot --repo /source/brain --interval ${AUTOPILOT_INTERVAL:-1800} --no-worker
+```bash
+docker exec gbrain-aio gosu gbrain gbrain sources list --json
+docker exec gbrain-aio gosu gbrain gbrain sources writer status default --json
+docker exec gbrain-aio gosu gbrain gbrain providers test --touchpoint embedding
 ```
 
-Do **not** use `gbrain autopilot --install` (that writes crontab; this image has no cron daemon).
+The provider check sends synthetic text to the configured model and can incur charges. Skip it for keyword-only installations. Put a disposable note with a unique fact through a client scoped to that source. Confirm the file landed on the intended share. Retrieve it after restart by meaning and by its exact slug. Check that a different, unauthorized source remains inaccessible.
 
-## 4. Default model wiring
+## Release verification
 
-Fields: `CHAT_MODEL` (default `deepseek-v4-flash:cloud`), `CHAT_PROVIDER` (empty/`ollama`/`together`), `EMBEDDING_MODEL` (default `ollama:embeddinggemma`), `EMBEDDING_DIMENSIONS` (default 768), `SCHEMA_PACK` (default `gbrain-everything`).
+Run the [test suite](../tests/README.md) and repeat the following on native Linux AMD64 and ARM64 against the exact image.
 
-No prefilled LAN IP. `OLLAMA_BASE_URL` empty = keyword/embed-or-skip chat.
-
-If `OLLAMA_BASE_URL` is set, first-boot writes file-plane:
-
-- `embedding_model` / `embedding_dimensions` from the knobs (defaults preserve the keyless set)
-- `chat_model` / `expansion_model`:
-  - `CHAT_PROVIDER` empty or `ollama` → `ollama:<CHAT_MODEL>` (raw recipe; `OLLAMA_BASE_URL` is read by the runtime directly)
-  - `CHAT_PROVIDER=together` (legacy) → `together:<CHAT_MODEL>` + `provider_base_urls.together = ${OLLAMA_BASE_URL}/v1`; `TOGETHER_API_KEY` placeholder `ollama` is script-managed, not a template field
-
-Vendor key fields exist only for key-required recipes (Anthropic, OpenAI, Gemini, DeepSeek, Groq, OpenRouter, Voyage). Keys pass through container env to the gateway.
-
-`GBRAIN_EXTRA_CONFIG` (comma-separated `key=value`) sets any gbrain config key after defaults. `provider_base_urls` and invalid keys are rejected. Worked example — drift judge on the local model:
-
-```text
-GBRAIN_EXTRA_CONFIG=models.drift=ollama:deepseek-v4-flash:cloud
-```
-
-Search mode note: keyless installs resolve `search.mode=conservative` (upstream default without an expansion-capable key). To switch after adding a key: `GBRAIN_EXTRA_CONFIG=search.mode=tokenmax`.
-
-## 5. Dream
-
-Nightly at `DREAM_AT` (default 02:00): `gbrain dream --dir /source/brain`.
-
-Wait on the cycle lock. Do not add a second overlapping cycle.
-
-## 6. Optional git push
-
-`BRAIN_GIT_PUSH_URL` (empty = off), `BRAIN_GIT_PUSH_TOKEN` (masked; never in the remote URL). After each **successful** `autopilot-cycle`: commit if dirty and push. No force-push. Do not push on freshness ticks. Do not point a test copy at a live canonical remote.
-
-## 7. Doctor
-
-Weekly on `DOCTOR_DAY` at `DOCTOR_AT` (default Mon 06:00): `gbrain doctor --json` → `last-doctor.json`. Plus the one-time first-boot receipt (section 1b).
-
-`DOCTOR_REMEDIATE_MAX_USD`: empty = exam only; a number = `--remediate --max-usd N` for that run's estimate.
-
-## 8. Single origin + Tailscale
-
-Required: `GBRAIN_LAN_BIND` (Unraid LAN IP). It feeds the cert SAN and derives the origin.
-
-`GBRAIN_PUBLIC_URL`: empty = `https://<LAN_BIND>:3132`. Override only for custom port, DNS-name access, reverse proxy, or a Tailscale origin.
-
-Per-container Tailscale (Unraid 7 toggle): when a tailscaled socket exists, bootstrap reads `tailscale status` and derives `GBRAIN_PUBLIC_URL` from the MagicDNS name, and the cert script adds the MagicDNS name + 100.x IP to the SAN. Policy via `TS_PUBLIC_URL`: `auto` (default when integration detected) | `off` | explicit URL. Socket not ready at boot → bounded wait, LAN fallback, next boot converges. Manual fallback for exotic names: `CERT_EXTRA_DNS` / `CERT_EXTRA_IPS`. The cert re-mints only when its SAN lacks a required entry (idempotent; `/config/caddy` persists).
-
-## Feature flags
-
-### On if a chat model exists
-
-| Flag                                        | When                    | Why                                 |
-| ------------------------------------------- | ----------------------- | ----------------------------------- |
-| `dream.drift.enabled`                       | nightly dream           | Stale-take judge                    |
-| `cycle.enrich_thin.enabled`                 | nightly dream           | Person/company stubs                |
-| `cycle.conversation_facts_backfill.enabled` | nightly dream           | Facts from conversation pages       |
-| `conversation_parser.llm_fallback_enabled`  | always when chat exists | Regex first; LLM if parse is weak   |
-| `cycle.grade_takes.auto_resolve.enabled`    | nightly grade           | Auto-apply high-confidence verdicts |
-
-### Always on
-
-- `mcp.publish_advisor` — read-only MCP advisor
-- `mcp.publish_skills` — skills catalog over MCP
-
-### Template toggle, default off
-
-| Env / field             | Flag                                          |
-| ----------------------- | --------------------------------------------- |
-| `SKILLOPT_ENABLED`      | `cycle.skillopt.enabled`                      |
-| `NIGHTLY_QUALITY_PROBE` | `autopilot.nightly_quality_probe.enabled`     |
-| `PARSER_PROBE_ENABLED`  | `autopilot.conversation_parser_probe.enabled` |
-
-### Stay off
-
-- `dream.auto_think` — no default questions
-- `search.unified_multimodal` — needs a multimodal reindex project
-- `search.mode=tokenmax` / `spend.posture=tokenmax` — not the simple default (see §4 note)
-- `search.reranker.enabled` — stays off with conservative mode
-
-## Out of the default container
-
-| Item                         | Why                       | Later hook                                                                                            |
-| ---------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Session synthesize corpus    | Needs a `.txt` exporter   | Mount corpus dir; set `dream.synthesize.session_corpus_dir` via Extra Config. Never mount agent JSONL |
-| Gmail / X / Readwise runners | Image has the recipe only | External collectors write into the brain                                                              |
-| Live Cortex backup           | Not this container's job  | Optional push is the **mounted** brain only                                                           |
-
-## Template fields (trigger surface)
-
-Required (no defaults): `POSTGRES_PASSWORD`, `GBRAIN_LAN_BIND`, `GBRAIN_ADMIN_BOOTSTRAP_TOKEN`. Paths + port always visible.
-
-Advanced / optional (empty = off or script default): `GBRAIN_PUBLIC_URL` (derived), `CHAT_PROVIDER`, `CHAT_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `SCHEMA_PACK`, `AUTOPILOT_INTERVAL`, `DREAM_AT`, `DOCTOR_DAY`, `DOCTOR_AT`, `TS_PUBLIC_URL`, `CERT_EXTRA_DNS`, `CERT_EXTRA_IPS`, `GBRAIN_EXTRA_CONFIG`, `OLLAMA_BASE_URL`, `BRAIN_UID/GID`, `BRAIN_GIT_PUSH_URL/TOKEN`, `DOCTOR_REMEDIATE_MAX_USD`, `SKILLOPT_ENABLED`, `NIGHTLY_QUALITY_PROBE`, `PARSER_PROBE_ENABLED`, vendor keys (Anthropic, OpenAI, Gemini, DeepSeek, Groq, OpenRouter, Voyage).
-
-Key contract: no key fields for providers whose recipes need no key (ollama); `TOGETHER_API_KEY` is script-managed.
-
-## Acceptance
-
-A fresh container with only required Unraid fields:
-
-1. `/health` is ok without a manual exec.
-2. Source is registered, federated, and a sync job is queued.
-3. `last-doctor.json` exists (first-boot receipt) without manual exec.
-4. After first sync, the graph backfill has run once (marker consumed) and `query` returns pages from the mounted brain.
-5. Dream and doctor have been scheduled inside the container (s6 timers), not Hermes.
-6. Keyless install makes no chat calls; `chat_model` rides the ollama recipe.
-7. Empty optional URL/budget/toggles change no behavior.
-8. `GBRAIN_PUBLIC_URL` parses back to `GBRAIN_LAN_BIND` unless an override is set.
-
-## Non-goals
-
-- Hermes session exporter
-- Collector sidecars
-- Multimodal reindex
-- Editing upstream provider recipes inside the image (they are code, not config)
+- Use a truly empty XML mount. Test immediate and delayed Ollama, unreachable and wrong-width providers, deliberate keyword-only operation and a non-preset width. Verify the actual vector, prefix and retrieval. Repeat with a second source before the first write.
+- Adopt a populated tracked repository and a plain folder. Confirm Git history, document bodies and visibility. Check interrupted initialization, registration, settings and sync. Do not infer completion from a config file or job ID.
+- Recreate with the same mounts and test historical source IDs, a private source, non-default client grants, missing or conflicting reservations, and copied storage. Verify authenticated MCP reads and writes over HTTPS, access denial outside the grant and a durable second write.
+- Repeat real previous-image upgrades and isolated rollback using the matching snapshots. Keep the old container and recovery materials until all checks pass. Follow the [release checklist](release-checklist.md) before publication.

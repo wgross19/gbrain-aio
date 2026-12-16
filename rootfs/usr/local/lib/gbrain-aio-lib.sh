@@ -10,19 +10,22 @@ fi
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
 load_runtime() {
+	[[ -f /run/gbrain-aio-bootstrap-ready ]] || return 1
 	set -a
 	# shellcheck disable=SC1090,SC1091
 	. "$(aio_runtime_env)"
 	set +a
 }
 source_name() {
-	# Option B: neutral fixed source id. Mount target is /source/brain; the
-	# source id, mount name, and basename are one and the same by design.
-	printf 'brain'
+	cat /run/gbrain-aio/source
 }
 
 source_path() {
-	printf '/source/brain'
+	case "$(cat /run/gbrain-aio/path)" in
+	/my-brain) printf '/my-brain' ;;
+	/source/brain) printf '/source/brain' ;;
+	*) return 1 ;;
+	esac
 }
 
 dream_at() {
@@ -48,7 +51,11 @@ aio_home() {
 }
 
 aio_runtime_env() {
-	printf '%s' "$(aio_home)/runtime.env"
+	if [[ ${EUID} == 0 ]]; then
+		printf '/run/gbrain-aio-runtime.env'
+	else
+		printf '%s' "$(aio_home)/runtime.env"
+	fi
 }
 
 config_json() {
@@ -91,12 +98,12 @@ wait_vector() {
 wait_config() {
 	local i
 	for i in $(seq 1 180); do
-		if [[ -f "$(config_json)" ]]; then
+		if [[ -s /run/gbrain-aio/ready && -f "$(config_json)" ]]; then
 			return 0
 		fi
 		sleep 1
 	done
-	log "config.json did not appear"
+	log "waiting for GBrain setup or writer recovery"
 	return 1
 }
 
@@ -104,14 +111,11 @@ gbrain_as() {
 	gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" "$@"
 }
 
-normalize_ollama_v1() {
-	local base="${1-}"
-	base="${base%/}"
-	if [[ -z ${base} ]]; then
-		return 0
+wait_scheduled() {
+	wait_config
+	if [[ ! -f /run/gbrain-aio/scheduled ]]; then
+		exec sleep infinity
 	fi
-	case "${base}" in
-	*/v1) printf '%s' "${base}" ;;
-	*) printf '%s/v1' "${base}" ;;
-	esac
+	GBRAIN_SOURCE="$(source_name)"
+	export GBRAIN_SOURCE
 }

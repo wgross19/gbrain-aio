@@ -7,7 +7,7 @@ set -euo pipefail
 
 load_runtime
 wait_postgres
-wait_config
+wait_scheduled
 
 PATH_BRAIN="$(source_path)"
 INTERVAL="${AUTOPILOT_INTERVAL:-1800}"

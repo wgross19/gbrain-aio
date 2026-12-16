@@ -36,21 +36,11 @@ def _bootstrap_env_reads() -> set[str]:
 
 
 def _runtime_env_keys() -> set[str]:
-    s = BOOTSTRAP.read_text()
-    "runtime.env" + chr(34) + " <<EOF" if False else None
-    # heredoc line: cat >"..."/runtime.env" <<EOF (redirect target may be quoted/derived)
-    idx = s.find("runtime.env")
-    m = None
-    if idx != -1:
-        heredoc_start = s.find("<<EOF", idx)
-        if heredoc_start != -1:
-            body_start = heredoc_start + len("<<EOF\n")
-            body_end = s.find("\nEOF\n", body_start)
-            if body_end != -1:
-                heredoc = s[body_start:body_end]
-                m = re.findall(r"^([A-Z][A-Z0-9_]*)=", heredoc, re.M)
-                return set(m)
-    return set()
+    return set(
+        re.findall(
+            r"^\s*runtime ([A-Z][A-Z0-9_]*) ", BOOTSTRAP.read_text(), re.MULTILINE
+        )
+    )
 
 
 def _s6_env_reads() -> set[str]:
@@ -101,16 +91,13 @@ def test_every_xml_variable_target_is_consumed_by_chain() -> None:
             (APP / "rootfs/usr/local/bin/gbrain-first-boot").read_text(),
         )
     )
-    consumed_by_merge = set(
-        re.findall(
-            r"process\.env\.([A-Z][A-Z0-9_]+)",
-            (APP / "rootfs/usr/local/bin/gbrain-merge-file-config").read_text(),
-        )
-    )
+    consumed_by_setup = set()
+    for helper in LIB.parent.glob("gbrain_*.py"):
+        consumed_by_setup |= set(re.findall(r'"([A-Z][A-Z0-9_]+)"', helper.read_text()))
     # Every other helper under rootfs/usr/local/bin (dream-once, doctor-once,
     # push-after-cycle, ...) also consumes XML-triggered vars.
     for helper in (APP / "rootfs/usr/local/bin").iterdir():
-        consumed_by_merge |= set(
+        consumed_by_setup |= set(
             re.findall(r"\$\{([A-Z][A-Z0-9_]+)(?::-[^}]*)?-?\}", helper.read_text())
         )
     # Vars the gbrain runtime itself consumes via container env passthrough
@@ -131,8 +118,8 @@ def test_every_xml_variable_target_is_consumed_by_chain() -> None:
         "VOYAGE_API_KEY",
     }
 
-    known = chain_reads | consumed_by_first_boot | consumed_by_merge | runtime_consumed
-    for target, _required in xml_vars().items():
+    known = chain_reads | consumed_by_first_boot | consumed_by_setup | runtime_consumed
+    for target in xml_vars():
         assert (  # nosec B101
             target in known
         ), f"XML var {target} is not consumed by any setup script"  # nosec B101 # test assertions
@@ -165,7 +152,7 @@ def test_only_key_required_providers_have_xml_key_fields() -> None:
     ), f"key fields mismatch: {key_targets ^ expected}"  # nosec B101 # test assertions
 
 
-def test_runtime_env_heredoc_matches_xml_surface() -> None:
+def test_runtime_env_matches_xml_surface() -> None:
     runtime_keys = _runtime_env_keys()
     xml_targets = set(xml_vars())
     # Every runtime.env key must be an XML var, a fixed internal, or a
@@ -191,8 +178,8 @@ def test_runtime_env_heredoc_matches_xml_surface() -> None:
         ), f"runtime.env key {key} has no XML trigger"
 
 
-def test_merge_file_config_reads_all_xml_model_vars() -> None:
-    s = (APP / "rootfs/usr/local/bin/gbrain-merge-file-config").read_text()
+def test_native_settings_reads_all_xml_model_vars() -> None:
+    s = (LIB.parent / "gbrain_settings.py").read_text()
     for var in (
         "CHAT_PROVIDER",
         "CHAT_MODEL",
@@ -202,8 +189,8 @@ def test_merge_file_config_reads_all_xml_model_vars() -> None:
         "GBRAIN_EXTRA_CONFIG",
     ):
         assert (  # nosec B101
-            f"process.env.{var}" in s
-        ), f"merge engine does not read {var}"  # nosec B101 # test assertions
+            f'"{var}"' in s
+        ), f"setup does not read {var}"  # nosec B101 # test assertions
 
 
 def test_s6_scripts_read_schedule_vars() -> None:
@@ -220,7 +207,7 @@ def test_s6_scripts_read_schedule_vars() -> None:
 
 
 def test_first_boot_marks_doctor_and_backfill() -> None:
-    s = (APP / "rootfs/usr/local/bin/gbrain-first-boot").read_text()
+    s = (LIB.parent / "gbrain_setup.py").read_text()
     assert "need-first-doctor" in s  # nosec B101 # test assertions
     assert "need-graph-backfill" in s  # nosec B101 # test assertions
 
@@ -234,23 +221,16 @@ def test_graph_backfill_is_idempotent_and_source_scoped() -> None:
     assert "graph-backfill.done" in s  # nosec B101 # test assertions
 
 
-def test_post_helper_waits_for_first_sync_job() -> None:
-    s = (APP / "rootfs/usr/local/bin/gbrain-first-sync-post").read_text()
-    assert "jobs get" in s  # nosec B101 # test assertions
-    assert "first-sync.job" in s  # nosec B101 # test assertions
-    # backfill must come after the sync wait, not before
-    assert s.index("first-sync.job") < s.index(  # nosec B101
+def test_index_and_doctor_markers_follow_verified_sync() -> None:
+    post = (APP / "rootfs/usr/local/bin/gbrain-first-sync-post").read_text()
+    assert post.index("gbrain_index.py") < post.index(
         "gbrain-graph-backfill"
-    )  # nosec B101 # test assertions
-
-
-def test_http_launches_post_helper_detached() -> None:
-    s = (SERVICES / "gbrain-http/run").read_text()
-    assert "gbrain-first-sync-post &" in s  # nosec B101 # test assertions
-    # still must not block HTTP on indexing
-    assert s.index("gbrain serve --http") > s.index(  # nosec B101
-        "gbrain-first-sync-post &"
-    )  # nosec B101 # test assertions
+    )  # nosec B101
+    assert "set -euo pipefail" in post  # nosec B101
+    graph = (APP / "rootfs/usr/local/bin/gbrain-graph-backfill").read_text()
+    assert '|| log "warn' not in graph  # nosec B101
+    assert "source_name" in graph  # nosec B101
+    assert "wait_config" in post  # nosec B101
 
 
 def test_single_appdata_root_field_present() -> None:
@@ -281,15 +261,24 @@ def test_runtime_env_carries_derived_paths() -> None:
     assert {"GBRAIN_HOME", "PGDATA", "CERT_DIR"} <= keys  # nosec B101
 
 
-def test_option_b_fixed_source_id_and_mount() -> None:
+def test_catalog_explains_first_install_and_saved_sources() -> None:
+    tree = ET.parse(XML)  # nosec B406 B314  # own repo file, trusted source
+    overview = tree.findtext("Overview", "").lower()
+    assert "first install" in overview and "custom" in overview  # nosec B101
+    assert "empty brain path" in overview and "default source" in overview  # nosec B101
+    assert "source ids" in overview and "back up" in overview  # nosec B101
+
+
+def test_dynamic_source_id_and_fixed_mount() -> None:
     lib = LIB.read_text()
-    assert "printf 'brain'" in lib, "source id must be fixed to brain"  # nosec B101
-    assert "/source/brain" in lib, "mount target must be /source/brain"  # nosec B101
+    assert "cat /run/gbrain-aio/source" in lib  # nosec B101
+    assert "printf 'brain'" not in lib  # nosec B101
+    assert "/source/brain" in lib  # nosec B101
     tree = ET.parse(XML)  # nosec B406,B314  # own repo file, trusted source
     targets = {el.get("Target") for el in tree.iter("Config")}
     assert (  # nosec B101
         "SOURCE_NAME" not in targets
-    ), "SOURCE_NAME must be gone (Option B)"  # nosec B101
+    ), "the saved binding determines the ID"  # nosec B101
     # brain path config mounts at the fixed target
     brain = [el for el in tree.iter("Config") if el.get("Name") == "Brain Path"]
     assert brain and brain[0].get("Target") == "/source/brain"  # nosec B101

@@ -8,17 +8,9 @@ set -euo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
-if [[ -n "${AIO_APPDATA:-}" ]]; then
-  RT="${AIO_APPDATA}/gbrain-home/runtime.env"
-else
-  RT="${GBRAIN_HOME:-/var/lib/gbrain}/runtime.env"
-fi
-if [[ -f "${RT}" ]]; then
-  set -a
-  # shellcheck disable=SC1090,SC1091
-  . "${RT}"
-  set +a
-fi
+# shellcheck disable=SC1091
+. /usr/local/lib/gbrain-aio-lib.sh
+load_runtime
 
 for _ in $(seq 1 60); do
   if pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
@@ -52,10 +44,9 @@ SQL
 
 gosu postgres psql -v ON_ERROR_STOP=1 -d "${PGDB_NAME}" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
 
-# First-boot init, then serve. Do not block HTTP on indexing or a failed init.
-/usr/local/bin/gbrain-first-boot || log "warn: first-boot failed; starting serve"
-/usr/local/bin/gbrain-enqueue-first-sync &
-/usr/local/bin/gbrain-first-sync-post &
+# Never start the HTTP process against an unfinished database.
+# Indexing starts in its own supervised service after HTTP is available.
+/usr/local/bin/gbrain-first-boot
 
 log "starting gbrain serve on 127.0.0.1:3131"
 exec gosu gbrain /usr/local/bin/gbrain serve --http \
