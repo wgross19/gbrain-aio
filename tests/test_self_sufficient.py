@@ -61,25 +61,35 @@ def test_native_setup_before_services() -> None:
     http = _http()
     script = _first_boot()
     setup = _read("rootfs/usr/local/lib/gbrain_setup.py")
-    assert "gbrain_as python3 -Es /usr/local/lib/gbrain_setup.py" in script
-    assert http.index("gbrain-first-boot") < http.index("gbrain serve --http")
-    assert "gbrain-first-boot ||" not in http
-    assert "gbrain-first-sync-post" not in http
-    assert "git init" not in script and "add -A" not in setup
-    assert "--force" not in setup and '"federate"' not in setup
-    assert "INSERT INTO" not in setup and "default_transaction_read_only=on" in setup
-    assert "wait_scheduled" in _autopilot() and "wait_scheduled" in _dream_svc()
+    assert (
+        "gbrain_as python3 -Es /usr/local/lib/gbrain_setup.py" in script
+    )  # nosec B101
+    assert http.index("gbrain-first-boot") < http.index(
+        "gbrain serve --http"
+    )  # nosec B101
+    assert "gbrain-first-boot ||" not in http  # nosec B101
+    assert "gbrain-first-sync-post" not in http  # nosec B101
+    assert "git init" not in script and "add -A" not in setup  # nosec B101
+    assert "--force" not in setup and '"federate"' not in setup  # nosec B101
+    assert (
+        "INSERT INTO" not in setup and "default_transaction_read_only=on" in setup
+    )  # nosec B101
+    assert (
+        "wait_scheduled" in _autopilot() and "wait_scheduled" in _dream_svc()
+    )  # nosec B101
 
 
 def test_index_service_waits_for_readiness_and_health() -> None:
     service = _read("rootfs/etc/services.d/gbrain-index/run")
-    assert service.index("wait_config") < service.index("127.0.0.1:3131/health")
+    assert service.index("wait_config") < service.index(
+        "127.0.0.1:3131/health"
+    )  # nosec B101
     assert service.index("127.0.0.1:3131/health") < service.index(
         "gbrain-first-sync-post"
-    )
+    )  # nosec B101
     assert 'gbrain dream --dir "${PATH_BRAIN}" --source "$(source_name)"' in _read(
         "rootfs/usr/local/bin/gbrain-dream-once"
-    )
+    )  # nosec B101
 
 
 def test_worker_supervisor_unchanged() -> None:
@@ -106,11 +116,21 @@ def test_dream_and_doctor_are_in_container_timers() -> None:
     assert "gbrain-dream-once" in dream  # nosec B101
     assert 'gbrain-sleep-until "$(doctor_day)" "$(doctor_at)"' in doctor  # nosec B101
     assert "gbrain-doctor-once" in doctor  # nosec B101
-    assert "gbrain dream --dir" in _read("rootfs/usr/local/bin/gbrain-dream-once")  # nosec B101
-    assert "cycle_already_running" in _read("rootfs/usr/local/bin/gbrain-dream-once")  # nosec B101
-    assert "gbrain doctor --json" in _read("rootfs/usr/local/bin/gbrain-doctor-once")  # nosec B101
-    assert "last-doctor.json" in _read("rootfs/usr/local/bin/gbrain-doctor-once")  # nosec B101
-    assert "--remediate --max-usd" in _read("rootfs/usr/local/bin/gbrain-doctor-once")  # nosec B101
+    assert "gbrain dream --dir" in _read(
+        "rootfs/usr/local/bin/gbrain-dream-once"
+    )  # nosec B101
+    assert "cycle_already_running" in _read(
+        "rootfs/usr/local/bin/gbrain-dream-once"
+    )  # nosec B101
+    assert "gbrain doctor --json" in _read(
+        "rootfs/usr/local/bin/gbrain-doctor-once"
+    )  # nosec B101
+    assert "last-doctor.json" in _read(
+        "rootfs/usr/local/bin/gbrain-doctor-once"
+    )  # nosec B101
+    assert "--remediate --max-usd" in _read(
+        "rootfs/usr/local/bin/gbrain-doctor-once"
+    )  # nosec B101
 
 
 def test_no_force_push_and_token_stays_out_of_remote() -> None:

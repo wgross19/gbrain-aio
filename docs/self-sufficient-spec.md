@@ -16,17 +16,17 @@ This describes the source build. Check the [release notes](https://github.com/wg
 
 Read `.gbrain/aio-status.json` in GBrain home. For consolidated storage this is `gbrain-home/.gbrain/aio-status.json` inside Appdata Root. In the legacy split layout use the GBrain home volume. This is a first-index receipt, not a continuous monitor.
 
-| State | What to do |
-| --- | --- |
-| `syncing`, `checking_provider`, `embedding` | Wait for the first pass. Avoid changing the folder or provider during import. |
-| `waiting_for_ollama` | The model identity is reserved. Install the selected model, set the endpoint and restart. This can send the selected library to that endpoint. |
-| `keyword_only` | Intentional keyword mode. Verify keyword search. Plan any future model change separately. |
-| `empty` | Provider probe passed, with no eligible text chunks yet. Add a test note, sync and check it. |
-| `indexed` | The first pass verified text vector coverage and width on that source. Run a known-document search with the intended credential. |
-| `existing_configuration`, `legacy_sync_complete` | Existing configuration was preserved or an older pending sync was processed. Check the saved model and retrieval independently. |
-| `index_incomplete` | Check source status and the embedding provider. Resolve holds or failed jobs before restarting. A failed attempt cannot clear the pending marker. |
-| `unregistered_mount` | A previous wrapper left only the internal brain registered. Pause clients and inspect the actual page locations. The external mount remains untouched. |
-| `recovery_required` | Automatic work is paused. Inspect native writer status and the original reservation before admitting writes. |
+| State                                            | What to do                                                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `syncing`, `checking_provider`, `embedding`      | Wait for the first pass. Avoid changing the folder or provider during import.                                                                          |
+| `waiting_for_ollama`                             | The model identity is reserved. Install the selected model, set the endpoint and restart. This can send the selected library to that endpoint.         |
+| `keyword_only`                                   | Intentional keyword mode. Verify keyword search. Plan any future model change separately.                                                              |
+| `empty`                                          | Provider probe passed, with no eligible text chunks yet. Add a test note, sync and check it.                                                           |
+| `indexed`                                        | The first pass verified text vector coverage and width on that source. Run a known-document search with the intended credential.                       |
+| `existing_configuration`, `legacy_sync_complete` | Existing configuration was preserved or an older pending sync was processed. Check the saved model and retrieval independently.                        |
+| `index_incomplete`                               | Check source status and the embedding provider. Resolve holds or failed jobs before restarting. A failed attempt cannot clear the pending marker.      |
+| `unregistered_mount`                             | A previous wrapper left only the internal brain registered. Pause clients and inspect the actual page locations. The external mount remains untouched. |
+| `recovery_required`                              | Automatic work is paused. Inspect native writer status and the original reservation before admitting writes.                                           |
 
 If setup itself stops, read the earliest startup diagnostic and compare the mounted home, document path and database against your backup. An earlier receipt may still be present. HTTPS health alone cannot verify the selected writer or retrieval. Use these checks from a private terminal. Substitute the actual container and ID.
 

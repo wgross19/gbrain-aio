@@ -88,7 +88,7 @@ case "${POSTGRES_PASSWORD}" in
 esac
 
 for identifier in "${POSTGRES_USER:-gbrain}" "${POSTGRES_DB:-gbrain}"; do
-	if [[ ! $identifier =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+	if [[ ! ${identifier} =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
 		log "Invalid local PostgreSQL identifier."
 		exit 64
 	fi
@@ -216,12 +216,12 @@ if [[ -n ${EXTRA_ENV} ]]; then
 			exit 64
 			;;
 		esac
-		if [[ $pair =~ [[:space:]] ]]; then
+		if [[ ${pair} =~ [[:space:]] ]]; then
 			log "error: GBRAIN_EXTRA_ENV refused (contains whitespace): ${KEY}"
 			exit 64
 		fi
-		[[ $pair == *=* ]] || exit 64
-		runtime "$KEY" "${pair#*=}" >>"${RT}"
+		[[ ${pair} == *=* ]] || exit 64
+		runtime "${KEY}" "${pair#*=}" >>"${RT}"
 	done
 fi
 # Root services use only this root-owned copy. Keep the existing persistent

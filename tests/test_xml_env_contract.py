@@ -37,7 +37,9 @@ def _bootstrap_env_reads() -> set[str]:
 
 def _runtime_env_keys() -> set[str]:
     return set(
-        re.findall(r"^\s*runtime ([A-Z][A-Z0-9_]*) ", BOOTSTRAP.read_text(), re.MULTILINE)
+        re.findall(
+            r"^\s*runtime ([A-Z][A-Z0-9_]*) ", BOOTSTRAP.read_text(), re.MULTILINE
+        )
     )
 
 
@@ -221,12 +223,14 @@ def test_graph_backfill_is_idempotent_and_source_scoped() -> None:
 
 def test_index_and_doctor_markers_follow_verified_sync() -> None:
     post = (APP / "rootfs/usr/local/bin/gbrain-first-sync-post").read_text()
-    assert post.index("gbrain_index.py") < post.index("gbrain-graph-backfill")
-    assert "set -euo pipefail" in post
+    assert post.index("gbrain_index.py") < post.index(
+        "gbrain-graph-backfill"
+    )  # nosec B101
+    assert "set -euo pipefail" in post  # nosec B101
     graph = (APP / "rootfs/usr/local/bin/gbrain-graph-backfill").read_text()
-    assert '|| log "warn' not in graph
-    assert "source_name" in graph
-    assert "wait_config" in post
+    assert '|| log "warn' not in graph  # nosec B101
+    assert "source_name" in graph  # nosec B101
+    assert "wait_config" in post  # nosec B101
 
 
 def test_single_appdata_root_field_present() -> None:
@@ -259,9 +263,9 @@ def test_runtime_env_carries_derived_paths() -> None:
 
 def test_dynamic_source_id_and_fixed_mount() -> None:
     lib = LIB.read_text()
-    assert "cat /run/gbrain-aio/source" in lib
-    assert "printf 'brain'" not in lib
-    assert "/source/brain" in lib
+    assert "cat /run/gbrain-aio/source" in lib  # nosec B101
+    assert "printf 'brain'" not in lib  # nosec B101
+    assert "/source/brain" in lib  # nosec B101
     tree = ET.parse(XML)  # nosec B406,B314  # own repo file, trusted source
     targets = {el.get("Target") for el in tree.iter("Config")}
     assert (  # nosec B101

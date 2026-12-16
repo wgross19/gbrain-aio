@@ -6,7 +6,7 @@ import json
 import os
 import re
 import stat
-import subprocess
+import subprocess  # nosec B404 - named local CLI commands only
 import sys
 import tempfile
 from pathlib import Path
@@ -52,8 +52,9 @@ def save(path, obj):
 
 def command(*args, timeout=300, env=None, stdin=None):
     # Never echo output, model requests, connection strings or arbitrary settings.
+    require(args[0] in {"gbrain", "psql"}, "Unsupported command.")
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # nosec B603 - fixed programs, separate arguments and no shell
             args,
             text=True,
             capture_output=True,

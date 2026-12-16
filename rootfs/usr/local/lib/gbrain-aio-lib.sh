@@ -51,7 +51,7 @@ aio_home() {
 }
 
 aio_runtime_env() {
-	if [[ $EUID == 0 ]]; then
+	if [[ ${EUID} == 0 ]]; then
 		printf '/run/gbrain-aio-runtime.env'
 	else
 		printf '%s' "$(aio_home)/runtime.env"

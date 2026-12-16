@@ -27,11 +27,11 @@ See the [settings guide](docs/customization-guide.md) for alternate models, inde
 
 ## Which source receives my documents?
 
-| Starting point in this build | First setup |
-| --- | --- |
-| New empty Brain Path | GBrain creates the native `default` source there, initializes Git and selects it for writes. |
-| Existing Markdown folder or tracked Git repository on a new installation | The wrapper adds `brain`, keeps it out of federated search and selects it for writes. Grant access explicitly. Back up first. Sync can normalize front matter. |
-| Existing GBrain database and home | The wrapper resolves the registered mount. It preserves the actual ID, user-selected default, access and embedding configuration. [Check the writer before replacing a container](docs/upgrading.md). |
+| Starting point in this build                                             | First setup                                                                                                                                                                                           |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New empty Brain Path                                                     | GBrain creates the native `default` source there, initializes Git and selects it for writes.                                                                                                          |
+| Existing Markdown folder or tracked Git repository on a new installation | The wrapper adds `brain`, keeps it out of federated search and selects it for writes. Grant access explicitly. Back up first. Sync can normalize front matter.                                        |
+| Existing GBrain database and home                                        | The wrapper resolves the registered mount. It preserves the actual ID, user-selected default, access and embedding configuration. [Check the writer before replacing a container](docs/upgrading.md). |
 
 The host folder name can differ from the source ID. A second source does not change the destination selected by initial setup. The wrapper leaves later choices to you.
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
-import subprocess
+import secrets
+import subprocess  # nosec B404 - execute the checked-in shell quoting function
 import sys
 
 import pytest
@@ -58,18 +59,25 @@ def test_local_embeddings_do_not_request_chat():
         "ollama:embeddinggemma",
         "--embedding-dimensions",
         "768",
-    ]
-    assert flags["embedding_query_prefix"] == "task: search result | query: "
-    assert not any(k.startswith(("models.", "dream.", "cycle.")) for k in flags)
-    assert flags["mcp.skills_dir"] == "/opt/gbrain/skills"
-    assert settings.runtime_endpoint({}, env) == ("http://ollama:11434/v1", False)
+    ]  # nosec B101
+    assert (
+        flags["embedding_query_prefix"] == "task: search result | query: "
+    )  # nosec B101
+    assert not any(
+        k.startswith(("models.", "dream.", "cycle.")) for k in flags
+    )  # nosec B101
+    assert flags["mcp.skills_dir"] == "/opt/gbrain/skills"  # nosec B101
+    assert settings.runtime_endpoint({}, env) == (
+        "http://ollama:11434/v1",
+        False,
+    )  # nosec B101
     assert (
         settings.first_install_file(
             {"chat_model": "automatic", "expansion_model": "automatic"}, env
         )
         == {}
-    )
-    assert "--skip-embed-check" in settings.fresh_options({})[0]
+    )  # nosec B101
+    assert "--skip-embed-check" in settings.fresh_options({})[0]  # nosec B101
 
 
 def test_explicit_chat_and_legacy_redirect():
@@ -88,32 +96,34 @@ def test_explicit_chat_and_legacy_redirect():
         "ollama:gemma3:4b",
         "--expansion-model",
         "ollama:gemma3:4b",
-    ]
-    assert flags["autopilot.nightly_quality_probe.enabled"] == "true"
-    assert flags["autopilot.conversation_parser_probe.enabled"] == "true"
-    assert flags["cycle.skillopt.enabled"] == "true"
-    assert flags["mcp.publish_advisor"] == "false"
-    assert flags["dream.triage.threshold"] == "0.6"
+    ]  # nosec B101
+    assert flags["autopilot.nightly_quality_probe.enabled"] == "true"  # nosec B101
+    assert flags["autopilot.conversation_parser_probe.enabled"] == "true"  # nosec B101
+    assert flags["cycle.skillopt.enabled"] == "true"  # nosec B101
+    assert flags["mcp.publish_advisor"] == "false"  # nosec B101
+    assert flags["dream.triage.threshold"] == "0.6"  # nosec B101
     env["CHAT_PROVIDER"] = "together"
     legacy = settings.first_install_file({"chat_model": "together:example"}, env)
-    assert settings.runtime_endpoint(legacy, {}) == ("", True)
+    assert settings.runtime_endpoint(legacy, {}) == ("", True)  # nosec B101
     assert legacy["provider_base_urls"] == {
         "together": "http://example.invalid:11434/v1"
-    }
-    assert settings.runtime_endpoint({"chat_model": "ollama:local"}, env)[1] is False
+    }  # nosec B101
+    assert (
+        settings.runtime_endpoint({"chat_model": "ollama:local"}, env)[1] is False
+    )  # nosec B101
 
 
 def test_keyword_and_other_native_widths():
     args, flags = settings.fresh_options({"EMBEDDING_MODEL": "none"})
-    assert "--no-embedding" in args and "--embedding-model" not in args
-    assert "embedding_query_prefix" not in flags
+    assert "--no-embedding" in args and "--embedding-model" not in args  # nosec B101
+    assert "embedding_query_prefix" not in flags  # nosec B101
     args, flags = settings.fresh_options({"EMBEDDING_MODEL": "ollama:bge-m3"})
-    assert "--embedding-dimensions" not in args
-    assert "embedding_query_prefix" not in flags
+    assert "--embedding-dimensions" not in args  # nosec B101
+    assert "embedding_query_prefix" not in flags  # nosec B101
     args, _ = settings.fresh_options(
         {"EMBEDDING_MODEL": "ollama:custom", "EMBEDDING_DIMENSIONS": "1024"}
     )
-    assert "1024" in args
+    assert "1024" in args  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -144,7 +154,7 @@ def test_keyword_and_other_native_widths():
 def test_reject_conflicting_inputs(env):
     with pytest.raises(settings.SetupError) as exc:
         settings.fresh_options(env)
-    assert "private" not in str(exc.value)
+    assert "private" not in str(exc.value)  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -166,11 +176,11 @@ def test_invalid_ollama_endpoint(url):
 
 def test_saved_mount_and_source_are_independent(brain):
     mount, _ = brain
-    assert setup.fresh_plan(mount)["source"] == "default"
+    assert setup.fresh_plan(mount)["source"] == "default"  # nosec B101
     (mount / "notes.md").write_text("private")
-    assert setup.fresh_plan(mount)["source"] == "brain"
+    assert setup.fresh_plan(mount)["source"] == "brain"  # nosec B101
     row = {"id": "my-brain", "local_path": str(mount), "federated": False}
-    assert setup.source_at([row], mount) == "my-brain"
+    assert setup.source_at([row], mount) == "my-brain"  # nosec B101
     for rows in (
         [row, {**row, "id": "other"}],
         [{**row, "archived": True}],
@@ -179,7 +189,7 @@ def test_saved_mount_and_source_are_independent(brain):
     ):
         with pytest.raises(settings.SetupError):
             setup.source_at(rows, mount)
-    assert not (mount / ".git").exists()
+    assert not (mount / ".git").exists()  # nosec B101
     (mount / ".gbrain-owner.json").touch()
     with pytest.raises(settings.SetupError):
         setup.fresh_plan(mount)
@@ -190,7 +200,7 @@ def test_existing_database_without_config_is_not_initialized(brain, monkeypatch)
     monkeypatch.setattr(setup, "cli", lambda *_: pytest.fail("unexpected init"))
     with pytest.raises(setup.SetupError, match="Existing database"):
         setup.main()
-    assert not (brain[1] / "ready").exists()
+    assert not (brain[1] / "ready").exists()  # nosec B101
 
 
 def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch):
@@ -206,8 +216,10 @@ def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch):
     )
     monkeypatch.setattr(setup, "cli", lambda *_: pytest.fail("unexpected write"))
     setup.main()
-    assert not list(mount.iterdir()) and not (run / "ready").exists()
-    assert setup.read(setup.home() / "aio-status.json")["state"] == "unregistered_mount"
+    assert not list(mount.iterdir()) and not (run / "ready").exists()  # nosec B101
+    assert (
+        setup.read(setup.home() / "aio-status.json")["state"] == "unregistered_mount"
+    )  # nosec B101
 
 
 def test_resumes_without_overwriting_existing_options(brain, monkeypatch):
@@ -242,20 +254,22 @@ def test_resumes_without_overwriting_existing_options(brain, monkeypatch):
         setup.main()
     assert (
         not (run / "ready").exists() and not (setup.home() / "need-first-sync").exists()
-    )
+    )  # nosec B101
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://local/v1")
     setup.main()
-    assert (run / "ready").read_text().strip() == "default"
-    assert (setup.home() / "need-first-sync").is_file()
-    assert len([a for a in called if a[0] == "init"]) == 1
-    assert called.count(("sources", "default", "default")) == 1
-    assert called.count(("config", "set", "mcp.publish_skills", "true")) == 1
-    assert not (run / "scheduled").exists()
+    assert (run / "ready").read_text().strip() == "default"  # nosec B101
+    assert (setup.home() / "need-first-sync").is_file()  # nosec B101
+    assert len([a for a in called if a[0] == "init"]) == 1  # nosec B101
+    assert called.count(("sources", "default", "default")) == 1  # nosec B101
+    assert (
+        called.count(("config", "set", "mcp.publish_skills", "true")) == 1
+    )  # nosec B101
+    assert not (run / "scheduled").exists()  # nosec B101
     monkeypatch.setenv("EMBEDDING_MODEL", "none")
     monkeypatch.setenv("AIO_BACKGROUND_TASKS", "true")
     before = called.copy()
     setup.main()
-    assert called == before and (run / "scheduled").exists()
+    assert called == before and (run / "scheduled").exists()  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -272,7 +286,7 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
         "version": 1,
         "brainId": "db",
         "worktreeId": "tree",
-        "token": "unique",
+        "token": secrets.token_hex(16),
     }
     setup.save(mount / ".gbrain-owner.json", record)
     setup.save(
@@ -316,29 +330,31 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
     )
 
     def only_status(*args):
-        assert args == ("sources", "writer", "status", source, "--json")
+        assert args == ("sources", "writer", "status", source, "--json")  # nosec B101
         return json.dumps(doc)
 
     monkeypatch.setattr(setup, "cli", only_status)
     setup.main()
-    assert (run / "ready").exists() == (issue == "recreate")
+    assert (run / "ready").exists() == (issue == "recreate")  # nosec B101
     if issue == "recreate":
         assert (run / "scheduled").exists() and (
             run / "source"
-        ).read_text().strip() == source
-        assert live.read_bytes() == data and (live.stat().st_mode & 0o777) == 0o600
+        ).read_text().strip() == source  # nosec B101
+        assert (
+            live.read_bytes() == data and (live.stat().st_mode & 0o777) == 0o600
+        )  # nosec B101
     elif issue == "conflict":
-        assert live.read_bytes() == b'{"token":"other"}'
+        assert live.read_bytes() == b'{"token":"other"}'  # nosec B101
     elif issue == "symlink":
-        assert live.is_symlink()
+        assert live.is_symlink()  # nosec B101
     elif issue != "fenced":
-        assert not live.exists()
+        assert not live.exists()  # nosec B101
 
 
 def test_fixed_legacy_parent_name():
     target = hashlib.sha256(b"/my-brain").hexdigest()
     launcher = (LIB.parent / "bin/gbrain-first-boot").read_text()
-    assert f'ln -T "$tmp" /.gbrain-owner-{target}.json' in launcher
+    assert f'ln -T "$tmp" /.gbrain-owner-{target}.json' in launcher  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -382,7 +398,9 @@ def test_index_requires_confirmed_sync_and_vectors(brain, monkeypatch, issue):
     def cli(*args, **kwargs):
         commands.append(args)
         if args[0] == "sync":
-            assert args[1:3] == ("--source", "selected") and "--no-embed" in args
+            assert (
+                args[1:3] == ("--source", "selected") and "--no-embed" in args
+            )  # nosec B101
             return json.dumps(receipt)
         if args[0] == "providers":
             return "1024 dims" if issue == "wrong_width" else "768 dims"
@@ -393,12 +411,12 @@ def test_index_requires_confirmed_sync_and_vectors(brain, monkeypatch, issue):
             "selected",
             "--catch-up",
             "--include-null-signature",
-        )
+        )  # nosec B101
 
     monkeypatch.setattr(index, "cli", cli)
 
     def coverage(sid):
-        assert sid == "selected"
+        assert sid == "selected"  # nosec B101
         missing = issue == "missing" or (
             issue == "catch_up" and not any(a[0] == "embed" for a in commands)
         )
@@ -413,12 +431,14 @@ def test_index_requires_confirmed_sync_and_vectors(brain, monkeypatch, issue):
     monkeypatch.setattr(index, "coverage", coverage)
     if issue in ("success", "catch_up"):
         index.index("selected")
-        assert not marker.exists()
-        assert setup.read(setup.home() / "aio-status.json")["state"] == "indexed"
+        assert not marker.exists()  # nosec B101
+        assert (
+            setup.read(setup.home() / "aio-status.json")["state"] == "indexed"
+        )  # nosec B101
     else:
         with pytest.raises(setup.SetupError):
             index.index("selected")
-        assert marker.exists()
+        assert marker.exists()  # nosec B101
 
 
 def test_runtime_values_cannot_be_evaluated_as_commands(tmp_path):
@@ -431,20 +451,22 @@ def test_runtime_values_cannot_be_evaluated_as_commands(tmp_path):
     )
     data = "one='quoted space',two=$(touch unexpected)\nthree=$HOME"
     test = line + '\nruntime SETTING "$1" > emitted\n. ./emitted\nprintf %s "$SETTING"'
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603 - fixed test harness, values are arguments
         ["/bin/bash", "-euc", test, "_", data],
         cwd=tmp_path,
         text=True,
         capture_output=True,
         check=True,
     )
-    assert result.stdout == data and not (tmp_path / "unexpected").exists()
+    assert (
+        result.stdout == data and not (tmp_path / "unexpected").exists()
+    )  # nosec B101
 
 
 def test_same_source_defaults_in_compose_and_example():
     compose = (REPO_ROOT / "compose.yaml").read_text()
     example = (REPO_ROOT / ".env.example").read_text()
-    assert compose.count("}:/data/aio") == 1
+    assert compose.count("}:/data/aio") == 1  # nosec B101
     for name in (
         "CHAT_PROVIDER",
         "CHAT_MODEL",
@@ -453,12 +475,12 @@ def test_same_source_defaults_in_compose_and_example():
         "OLLAMA_BASE_URL",
         "AIO_BACKGROUND_TASKS",
     ):
-        assert f"{name}=" in example.splitlines()
-        assert name + ": ${" + name + ":-}" in compose
+        assert f"{name}=" in example.splitlines()  # nosec B101
+        assert name + ": ${" + name + ":-}" in compose  # nosec B101
     for deprecated in (
         "SOURCE_NAME",
         "v0.46.14",
         "GBRAIN_GIT_SHA",
         "deepseek-v4-flash:cloud",
     ):
-        assert deprecated not in compose + example
+        assert deprecated not in compose + example  # nosec B101
