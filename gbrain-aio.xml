@@ -12,9 +12,9 @@
   <Project>https://github.com/wgross19/gbrain-aio</Project>
   <Overview>GBrain for Unraid runs a knowledge base, HTTPS MCP server, PostgreSQL 17 with pgvector and Caddy in one container. Agents connect over HTTPS. PostgreSQL stays private.
 
-First run
+First installation
 1. Set a private Admin Bootstrap Token and the LAN Bind address. Use Public URL for a custom origin.
-2. Choose separate persistent Appdata Root and Brain Path folders. Start with an empty Brain Path for a new personal library. Back up existing files first. A plain folder with files waits for your approval before sync can rewrite Markdown. See the first import guide.
+2. Choose separate persistent Appdata Root and Brain Path folders. A new empty Brain Path uses GBrain's default source. Back up existing files first. A plain folder with files waits for your approval before sync can rewrite Markdown. See the first import guide.
 3. For local search, pull embeddinggemma in Ollama and set Ollama Base URL. Leave the URL blank to set it up later. Choose none as Embedding Model only for intentional keyword-only operation. Chat and scheduled model tasks have separate settings.
 4. Start the container, trust the generated certificate authority on your client, then open https://&lt;lan&gt;:3132/admin/ and use the token.
 5. Check the first index status in gbrain-home/.gbrain/aio-status.json under Appdata Root. Verify a known document through your intended client.

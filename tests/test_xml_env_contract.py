@@ -223,9 +223,7 @@ def test_graph_backfill_is_idempotent_and_source_scoped() -> None:
 
 def test_index_and_doctor_markers_follow_verified_sync() -> None:
     post = (APP / "rootfs/usr/local/bin/gbrain-first-sync-post").read_text()
-    assert post.index("gbrain_index.py") < post.index(
-        "gbrain-graph-backfill"
-    )  # nosec B101
+    assert post.index("gbrain_index.py") < post.index("gbrain-graph-backfill")  # nosec B101
     assert "set -euo pipefail" in post  # nosec B101
     graph = (APP / "rootfs/usr/local/bin/gbrain-graph-backfill").read_text()
     assert '|| log "warn' not in graph  # nosec B101
@@ -259,6 +257,14 @@ def test_bootstrap_derives_paths_from_aio_appdata() -> None:
 def test_runtime_env_carries_derived_paths() -> None:
     keys = _runtime_env_keys()
     assert {"GBRAIN_HOME", "PGDATA", "CERT_DIR"} <= keys  # nosec B101
+
+
+def test_catalog_explains_first_install_and_saved_sources() -> None:
+    tree = ET.parse(XML)  # nosec B406 B314  # own repo file, trusted source
+    overview = tree.findtext("Overview", "").lower()
+    assert "first install" in overview and "custom" in overview  # nosec B101
+    assert "empty brain path" in overview and "default source" in overview  # nosec B101
+    assert "source ids" in overview and "back up" in overview  # nosec B101
 
 
 def test_dynamic_source_id_and_fixed_mount() -> None:
