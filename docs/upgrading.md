@@ -10,7 +10,7 @@
 ```bash
 name=gbrain-aio
 docker inspect --format '{{.Config.Image}} {{.Image}}' "$name"
-docker image inspect --format '{{json .RepoDigests}}' "$(docker inspect --format '{{.Image}}' "$name")"
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' "$(docker inspect --format '{{.Image}}' "$name")"
 docker inspect --format '{{range .Mounts}}{{println .Destination .Type .Source .RW}}{{end}}' "$name"
 docker port "$name"
 ```
@@ -28,6 +28,14 @@ Keep these results private. If there is no repository digest, preserve a usable 
 Preserve the original `POSTGRES_PASSWORD`, `GBRAIN_ADMIN_BOOTSTRAP_TOKEN`, HTTPS origin, port, certificate material, source ownership records, provider settings and embedding width. Retain a read-only session log mapping if present. Never invent a missing writer reservation, reset the bootstrap token or initialize an empty second database to fix an upgrade.
 
 If two database clusters appear, a previously populated path is empty or a cluster is incomplete, stop and identify the correct backup. Keep the original folders untouched. Treat a storage conversion or model change as a separate migration.
+
+## Early source names
+
+Some early templates included `SOURCE_NAME`. In [v0.50.0.0-aio.3](https://github.com/wgross19/gbrain-aio/blob/17c4020f4110f2e756f1805bf76e60b18428d6eb/rootfs/usr/local/lib/gbrain-aio-lib.sh) the default was `my-brain`. [v0.50.0.0-aio.4](https://github.com/wgross19/gbrain-aio/blob/616d83eb109298c4d9e745cbc878d94e0c59088e/rootfs/usr/local/lib/gbrain-aio-lib.sh) switched to the fixed source ID `brain` and path `/source/brain`. The [current startup script](../rootfs/etc/cont-init.d/01-bootstrap.sh) can make an old `/my-brain` mount visible at the new path. That alone cannot confirm that the original database source and its writer are usable.
+
+1. Record the source ID and path from your working installation's source list. Keep the saved template, actual document share and ownership records together. Preserve any existing `OLLAMA_API_KEY` or `TOGETHER_API_KEY` privately even if a newer form omits it.
+2. If the registered source ID differs from `brain`, or you cannot identify it, keep the working installation intact. The [storage rehearsal](https://github.com/wgross19/aio-fleet/blob/434e7950b51fb294218582086eef24ef760ec02e/infra/runtime/migration_replay.py) used `brain` when supplying `SOURCE_NAME`. A custom ID or a database registered under `my-brain` needs a separate migration test.
+3. On an isolated restore, confirm that the expected source owns the existing pages. Check an authenticated read, a new write to that source and another read after restart. If a duplicate source appears or the write fails, stop. Do not delete an existing source, rename the host directory or create a new writer reservation to force the upgrade.
 
 ## Make a recoverable copy
 
