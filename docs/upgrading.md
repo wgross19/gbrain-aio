@@ -19,11 +19,11 @@ Keep these results private. If there is no repository digest, preserve a usable 
 
 ## Identify the active data
 
-| Existing layout | Preserve together |
-|---|---|
-| Appdata Root at `/data/aio` | `data/postgres`, `gbrain-home` and `caddy` inside that mount, including hidden files. Preserve the existing `AIO_APPDATA` value or its absence. |
-| Split storage | The separate mounts at `/data/postgres`, `/var/lib/gbrain` and `/config/caddy`. Do not add an empty consolidated root during an update. |
-| Document source | The actual **Brain Path** at `/source/brain` or the historical `/my-brain`. Keep its files, Git history, owner and permissions. It may be outside appdata. |
+| Existing layout             | Preserve together                                                                                                                                          |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Appdata Root at `/data/aio` | `data/postgres`, `gbrain-home` and `caddy` inside that mount, including hidden files. Preserve the existing `AIO_APPDATA` value or its absence.            |
+| Split storage               | The separate mounts at `/data/postgres`, `/var/lib/gbrain` and `/config/caddy`. Do not add an empty consolidated root during an update.                    |
+| Document source             | The actual **Brain Path** at `/source/brain` or the historical `/my-brain`. Keep its files, Git history, owner and permissions. It may be outside appdata. |
 
 Preserve the original `POSTGRES_PASSWORD`, `GBRAIN_ADMIN_BOOTSTRAP_TOKEN`, HTTPS origin, port, certificate material, source ownership records, provider settings and embedding width. Retain a read-only session log mapping if present. Never invent a missing writer reservation, reset the bootstrap token or initialize an empty second database to fix an upgrade.
 

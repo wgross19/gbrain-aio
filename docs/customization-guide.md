@@ -25,12 +25,12 @@ Precedence: explicit XML/env value > existing brain `config.json` > script defau
 
 ### Storage and port
 
-| Target | New installation |
-|---|---|
-| `/data/aio` | Map `/mnt/user/appdata/gbrain-aio` and keep `AIO_APPDATA=/data/aio`. Contains `data/postgres`, `gbrain-home` and `caddy`. |
-| `/source/brain` | Map a separate document share, by default `/mnt/user/my-brain`. The source ID is `brain`. |
-| `/session-logs` | Optional read-only input. Limit access to the intended directory. |
-| `3132/tcp` | HTTPS via Caddy. Match the external URL to the actual host mapping. |
+| Target          | New installation                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `/data/aio`     | Map `/mnt/user/appdata/gbrain-aio` and keep `AIO_APPDATA=/data/aio`. Contains `data/postgres`, `gbrain-home` and `caddy`. |
+| `/source/brain` | Map a separate document share, by default `/mnt/user/my-brain`. The source ID is `brain`.                                 |
+| `/session-logs` | Optional read-only input. Limit access to the intended directory.                                                         |
+| `3132/tcp`      | HTTPS via Caddy. Match the external URL to the actual host mapping.                                                       |
 
 Existing installs can have split storage and a different document mount. Preserve those mappings. Do not combine a layout change with an image upgrade. [Storage validation](../rootfs/usr/local/lib/aio-layout.sh) can refuse ambiguous or incomplete data. Stop and check the backup if it does.
 
