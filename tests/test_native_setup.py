@@ -448,7 +448,7 @@ def test_import_launcher_can_run_outside_the_service_supervisor():
 def test_fixed_legacy_parent_name():
     target = hashlib.sha256(b"/my-brain").hexdigest()
     launcher = (LIB.parent / "bin/gbrain-first-boot").read_text()
-    assert f'ln -T "$tmp" /.gbrain-owner-{target}.json' in launcher  # nosec B101
+    assert f'ln -T "${{tmp}}" /.gbrain-owner-{target}.json' in launcher  # nosec B101
 
 
 @pytest.mark.parametrize(

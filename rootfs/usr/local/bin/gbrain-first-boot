@@ -17,15 +17,18 @@ if [[ -L /source/brain && /source/brain -ef /my-brain ]]; then
 	# Legacy reservations live in /. Never make that directory writable,
 	# follow a user-provided destination or overwrite a conflicting record.
 	tmp="$(mktemp /.gbrain-parent.XXXXXXXX)"
-	trap 'rm -f -- "$tmp"' EXIT
-	rc=0
-	setup "$@" 3>"$tmp" || rc=$?
-	if [[ $rc != 75 ]]; then
-		exit "$rc"
+	trap 'rm -f -- "${tmp}"' EXIT
+	# Return 75 requests a verified legacy reservation. Propagate every other result.
+	set +e
+	setup "$@" 3>"${tmp}"
+	rc=$?
+	set -e
+	if [[ ${rc} != 75 ]]; then
+		exit "${rc}"
 	fi
-	[[ -s $tmp ]]
-	chown gbrain:users "$tmp"
-	ln -T "$tmp" /.gbrain-owner-b64317026f1cf2b01100f7270037b32f19bfeefeeb187d226e03556e0da93b0c.json
-	rm -f -- "$tmp"
+	[[ -s ${tmp} ]]
+	chown gbrain:users "${tmp}"
+	ln -T "${tmp}" /.gbrain-owner-b64317026f1cf2b01100f7270037b32f19bfeefeeb187d226e03556e0da93b0c.json
+	rm -f -- "${tmp}"
 fi
 setup "$@"
