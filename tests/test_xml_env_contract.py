@@ -223,7 +223,9 @@ def test_graph_backfill_is_idempotent_and_source_scoped() -> None:
 
 def test_index_and_doctor_markers_follow_verified_sync() -> None:
     post = (APP / "rootfs/usr/local/bin/gbrain-first-sync-post").read_text()
-    assert post.index("gbrain_index.py") < post.index("gbrain-graph-backfill")  # nosec B101
+    assert post.index("gbrain_index.py") < post.index(
+        "gbrain-graph-backfill"
+    )  # nosec B101
     assert "set -euo pipefail" in post  # nosec B101
     graph = (APP / "rootfs/usr/local/bin/gbrain-graph-backfill").read_text()
     assert '|| log "warn' not in graph  # nosec B101
