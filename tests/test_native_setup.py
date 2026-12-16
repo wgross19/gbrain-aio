@@ -437,6 +437,14 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
         assert not live.exists()  # nosec B101
 
 
+def test_import_launcher_can_run_outside_the_service_supervisor():
+    launcher = (LIB.parent / "bin/gbrain-first-boot").read_text()
+    assert launcher.startswith("#!/bin/bash\n")  # nosec B101
+    assert launcher.index("load_runtime") < launcher.index("gbrain_as")  # nosec B101
+    assert 'gbrain_setup.py "$@"' in launcher  # nosec B101
+    assert launcher.rstrip().endswith('setup "$@"')  # nosec B101
+
+
 def test_fixed_legacy_parent_name():
     target = hashlib.sha256(b"/my-brain").hexdigest()
     launcher = (LIB.parent / "bin/gbrain-first-boot").read_text()
