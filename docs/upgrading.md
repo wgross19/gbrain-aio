@@ -54,11 +54,15 @@ Check the registered path, owner host and onboarding state for your source. On v
 
 A complete existing setup keeps its model, width, chat and expansion choices, user defaults, grants, visibility and schedule. This includes previously configured hosted tiers and Together redirects. Review them before using private data. Clearing a template's chat field cannot undo a saved cloud route. Supply the original provider and credentials on recreation. Do not switch the embedding model or width during this upgrade.
 
-On the new build, `unregistered_mount` means an older wrapper kept the internal brain but never registered the external folder. Pause writes and confirm where existing pages live before any manual registration. `recovery_required` means the automatic jobs are paused. Use the [status guide](self-sufficient-spec.md#checking-first-index-progress) and verify access separately. A legacy install can still answer HTTPS while its intended writer is unavailable.
+On the new build, `unregistered_mount` means an older wrapper kept internal content but the external folder has no registered owner. Other database sources can still exist without a local path. These rows keep their original settings and access rules. Pause writes and confirm where existing pages live before any manual registration. `recovery_required` means the automatic jobs are paused. Use the [status guide](self-sufficient-spec.md#checking-first-index-progress) and verify access separately. A legacy install can still answer HTTPS while its intended writer is unavailable.
 
 ## Make a recoverable copy
 
 Pause imports, agent writes, scheduled jobs and external synchronization. Stop the container cleanly. With the database fully stopped, copy **all** active directories above as one private recovery set outside the source directories. Include dotfiles, permissions and ownership. Check that the backup can start in isolation using the original image. Keep any external secrets separately. Where supported, the [packaged backup and restore tools](../README.md#backup-and-recovery) provide another tested procedure. Do not depend on a command missing from an older build.
+
+The packaged `aio backup restore` command writes a separate staging tree. Its checksum verification covers file contents. The staging process can leave files owned by the recovery process. Before first boot, compare the numeric owners and modes on the new document copy with the original, including hidden Git files and `.gbrain-owner.json`. Reapply the original ownership to the isolated copy only. The standard service runs as `99:100` and its private writer stamp must be readable only by the owner (normally `0600`). Preserve intentional differences in a shared library. Never run a blanket ownership change against the original share. Stop if you cannot establish the correct mapping.
+
+If backup reports that files changed, wait for startup work and writes to settle, then create and verify a new point. HTTPS availability alone does not mean that first sync has finished.
 
 ## Apply an eligible update
 

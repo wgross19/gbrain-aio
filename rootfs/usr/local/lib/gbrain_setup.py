@@ -236,6 +236,31 @@ def sources():
     return json.loads(cli("sources", "list", "--json"))["sources"]
 
 
+def internal_only(rows):
+    """A legacy server can have unbound database sources alongside its content.
+
+    Never select one of these rows as the owner of an external mount. A
+    mapped source outside the managed tree indicates a different migration.
+    """
+    content = home() / "content"
+    if content.is_symlink():
+        return False
+    active = False
+    for row in rows:
+        if "local_path" not in row:
+            return False
+        path = row["local_path"]
+        if path is None:
+            continue
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            return False
+        if content not in Path(path).resolve().parents:
+            return False
+        if not row.get("archived") and not row.get("mirror_read_only"):
+            active = True
+    return active
+
+
 def fresh_plan(mount):
     args, flags = fresh_options(os.environ)
     mounted = mount.is_dir()
@@ -380,25 +405,12 @@ def boot(mount, run):
         )
         rows = sources()
         source = source_at(rows, mount)
-        if (
-            source is None
-            and state is None
-            and mount.is_dir()
-            and len(rows) == 1
-            and (
-                rows[0]["id"] == "default"
-                and not rows[0].get("archived")
-                and rows[0].get("local_path")
-                and Path(rows[0]["local_path"])
-                .resolve()
-                .is_relative_to(home() / "content")
-            )
-        ):
+        if source is None and state is None and mount.is_dir() and internal_only(rows):
             # Some older AIO releases served the internal brain even when the
             # attempted registration of an empty Git checkout failed. Preserve
             # those clients but do not assign or index the unowned directory.
             print(
-                "Unregistered mount. Existing internal brain only. Inspect sources before writing.",
+                "Unregistered mount. Existing sources only. Inspect sources before writing.",
                 file=sys.stderr,
             )
             save(home() / "aio-status.json", {"state": "unregistered_mount"})

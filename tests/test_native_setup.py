@@ -203,7 +203,8 @@ def test_existing_database_without_config_is_not_initialized(brain, monkeypatch)
     assert not (brain[1] / "ready").exists()  # nosec B101
 
 
-def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch):
+@pytest.mark.parametrize("extra", [[], [{"id": "brain", "local_path": None}]])
+def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch, extra):
     mount, run = brain
     setup.save(setup.home() / "config.json", {"engine": "postgres"})
     monkeypatch.setattr(setup, "sql", lambda _: "t")
@@ -211,7 +212,8 @@ def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch):
         setup,
         "sources",
         lambda: [
-            {"id": "default", "local_path": str(setup.home() / "content/old/default")}
+            *extra,
+            {"id": "default", "local_path": str(setup.home() / "content/old/default")},
         ],
     )
     monkeypatch.setattr(setup, "cli", lambda *_: pytest.fail("unexpected write"))
@@ -220,6 +222,24 @@ def test_incomplete_older_install_preserves_internal_brain(brain, monkeypatch):
     assert (
         setup.read(setup.home() / "aio-status.json")["state"] == "unregistered_mount"
     )  # nosec B101
+
+
+def test_unbound_rows_never_mask_a_moved_source(brain):
+    internal = {
+        "id": "default",
+        "local_path": str(setup.home() / "content/old/default"),
+    }
+    unbound = {"id": "notes", "local_path": None}
+    for rows in (
+        [unbound],
+        [unbound, {**internal, "archived": True}],
+        [unbound, {**internal, "mirror_read_only": True}],
+        [internal, {"id": "field"}],
+        [internal, {"id": "field", "local_path": ""}],
+        [internal, {"id": "field", "local_path": "/old/Documents"}],
+        [internal, {"id": "field", "local_path": "/my-brain"}],
+    ):
+        assert not setup.internal_only(rows)  # nosec B101
 
 
 def test_resumes_without_overwriting_existing_options(brain, monkeypatch):
@@ -484,3 +504,36 @@ def test_same_source_defaults_in_compose_and_example():
         "deepseek-v4-flash:cloud",
     ):
         assert deprecated not in compose + example  # nosec B101
+
+
+@pytest.mark.parametrize(
+    ("reason", "limit"),
+    [
+        ("Files changed during copy", 3),
+        ("Linked or special file found", 1),
+        ("pg_verifybackup", 1),
+        ("unknown", 1),
+    ],
+)
+def test_recovery_snapshot_fails_closed(monkeypatch, reason, limit):
+    from tests.integration import test_container_runtime as runtime
+
+    class Recovery:
+        attempts = 0
+
+        def exec(self, command, *, check):
+            if command == "aio backup create":
+                self.attempts += 1
+                return subprocess.CompletedProcess(command, 1, "", reason)
+            assert (
+                "test aio-status.json -nt /run/gbrain-aio/ready" in command
+            )  # nosec B101
+            return subprocess.CompletedProcess(
+                command, 0, '{"state":"waiting_for_ollama","source":"default"}', ""
+            )
+
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
+    case = Recovery()
+    with pytest.raises(pytest.fail.Exception, match="Backup failed"):
+        runtime._backup_after_sync(case)
+    assert case.attempts == limit  # nosec B101
