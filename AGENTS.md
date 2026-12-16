@@ -13,7 +13,7 @@ This repository owns the GBrain wrapper, Dockerfile, rootfs, source XML, applica
 
 Keep the [first-boot contract](docs/self-sufficient-spec.md) and [settings](docs/customization-guide.md) aligned with the source XML, Compose, example environment and tests. Use native initialization and settings. Preserve existing source IDs, explicit defaults, grants, visibility, credentials, writer records and embedding identity. Do not infer a chat model from an endpoint or make background model use implicit on new installations.
 
-Test an empty mount, a populated Git checkout and a plain folder. Add a second source before the first write. Check delayed Ollama, a failed or mismatched endpoint, intentional keyword-only mode, interrupted setup, legacy source names, missing and conflicting reservations, and a directory copy. Require a known document read and write over scoped MCP before and after recreation. Keep the recovery path available for a fenced writer. Never automatically claim, transfer or reindex an existing library.
+Test an empty mount, a populated Git checkout and a plain folder. For a new plain folder with existing documents, require byte-for-byte preservation until the user accepts first import. Include a restart and a dry run before acceptance. Add a second source before the first write. Check delayed Ollama, a failed or mismatched endpoint, intentional keyword-only mode, interrupted setup, legacy source names, missing and conflicting reservations, and a directory copy. Require a known document read and write over scoped MCP before and after recreation. Keep the recovery path available for a fenced writer. Never automatically claim, transfer or reindex an existing library.
 
 ## Before merging or publishing
 

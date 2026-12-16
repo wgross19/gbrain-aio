@@ -6,7 +6,7 @@ Use [installation](../README.md) for the published form and [upgrading](upgradin
 
 On a new installation the wrapper passes explicit choices to `gbrain init`. It selects a source with `gbrain sources default` and applies individual settings through `gbrain config set`. On later starts, the saved brain owns those choices. Changing the initial fields in Unraid does not silently rewrite a populated database. Runtime fields such as provider endpoints, keys and schedules still apply at startup.
 
-Read the [setup contract](self-sufficient-spec.md) before adopting a populated folder. Confirm the installed image implements these options.
+For a plain folder with existing files, [review the first import](self-sufficient-spec.md#review-a-plain-folder-before-import). Automatic indexing waits for your approval. Confirm the installed image implements these options.
 
 ## Field reference
 

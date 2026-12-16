@@ -9,7 +9,7 @@ load_runtime
 wait_postgres
 wait_vector
 setup() {
-	gbrain_as python3 -Es /usr/local/lib/gbrain_setup.py
+	gbrain_as python3 -Es /usr/local/lib/gbrain_setup.py "$@"
 }
 
 if [[ -L /source/brain && /source/brain -ef /my-brain ]]; then
@@ -18,7 +18,7 @@ if [[ -L /source/brain && /source/brain -ef /my-brain ]]; then
 	tmp="$(mktemp /.gbrain-parent.XXXXXXXX)"
 	trap 'rm -f -- "$tmp"' EXIT
 	rc=0
-	setup 3>"$tmp" || rc=$?
+	setup "$@" 3>"$tmp" || rc=$?
 	if [[ $rc != 75 ]]; then
 		exit "$rc"
 	fi
@@ -27,4 +27,4 @@ if [[ -L /source/brain && /source/brain -ef /my-brain ]]; then
 	ln -T "$tmp" /.gbrain-owner-b64317026f1cf2b01100f7270037b32f19bfeefeeb187d226e03556e0da93b0c.json
 	rm -f -- "$tmp"
 fi
-setup
+setup "$@"

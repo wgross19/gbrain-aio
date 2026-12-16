@@ -54,6 +54,8 @@ Check the registered path, owner host and onboarding state for your source. On v
 
 A complete existing setup keeps its model, width, chat and expansion choices, user defaults, grants, visibility and schedule. This includes previously configured hosted tiers and Together redirects. Review them before using private data. Clearing a template's chat field cannot undo a saved cloud route. Supply the original provider and credentials on recreation. Do not switch the embedding model or width during this upgrade.
 
+If `awaiting_import` appears during an upgrade of an established brain, **stop**. The new build sees a fresh database and a populated plain folder. Check the database, original home and mounts before proceeding. The [import command](self-sufficient-spec.md#review-a-plain-folder-before-import) is for a deliberate first import on a new installation. It cannot restore a missing database, grants or client registrations.
+
 On the new build, `unregistered_mount` means an older wrapper kept internal content but the external folder has no registered owner. Other database sources can still exist without a local path. These rows keep their original settings and access rules. Pause writes and confirm where existing pages live before any manual registration. `recovery_required` means the automatic jobs are paused. Use the [status guide](self-sufficient-spec.md#checking-first-index-progress) and verify access separately. A legacy install can still answer HTTPS while its intended writer is unavailable.
 
 ## Make a recoverable copy

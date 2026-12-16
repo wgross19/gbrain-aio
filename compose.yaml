@@ -103,7 +103,7 @@ services:
     volumes:
       # Single appdata root: data/postgres + gbrain-home + caddy live under it. (Path, rw)
       - ${APPDATA_ROOT:-/mnt/user/appdata/Compose/gbrain-aio}:/data/aio
-      # The brain markdown repo. Host share -> fixed container target. (Path, rw)
+      # Back up existing documents. Plain folders with files wait for first-import approval.
       - ${BRAIN_PATH:?set BRAIN_PATH to your Unraid brain share}:/source/brain
       # Optionally add a separate private host directory at /backups.
       # Keep any original read-only /session-logs mapping.

@@ -177,7 +177,12 @@ def test_invalid_ollama_endpoint(url):
 def test_saved_mount_and_source_are_independent(brain):
     mount, _ = brain
     assert setup.fresh_plan(mount)["source"] == "default"  # nosec B101
+    assert not setup.fresh_plan(mount)["plain_import_pending"]  # nosec B101
     (mount / "notes.md").write_text("private")
+    assert setup.fresh_plan(mount)["plain_import_pending"]  # nosec B101
+    (mount / ".git").mkdir()
+    assert not setup.fresh_plan(mount)["plain_import_pending"]  # nosec B101
+    (mount / ".git").rmdir()
     assert setup.fresh_plan(mount)["source"] == "brain"  # nosec B101
     row = {"id": "my-brain", "local_path": str(mount), "federated": False}
     assert setup.source_at([row], mount) == "my-brain"  # nosec B101
@@ -240,6 +245,67 @@ def test_unbound_rows_never_mask_a_moved_source(brain):
         [internal, {"id": "field", "local_path": "/my-brain"}],
     ):
         assert not setup.internal_only(rows)  # nosec B101
+
+
+def test_plain_folder_waits_for_explicit_acceptance(brain, monkeypatch):
+    mount, run = brain
+    note = mount / "prior.md"
+    note.write_text("original\n")
+    monkeypatch.setenv("AIO_BACKGROUND_TASKS", "true")
+    monkeypatch.setattr(setup, "sql", lambda q: "0" if "pg_tables" in q else "t")
+    row = {"id": "brain", "local_path": str(mount)}
+    monkeypatch.setattr(setup, "sources", lambda: [row])
+    monkeypatch.setattr(setup, "verify_writer", lambda *args: str(mount))
+
+    def fake(*args):
+        if args[0] == "init":
+            setup.save(
+                setup.home() / "config.json",
+                {
+                    "engine": "postgres",
+                    "schema_pack": "gbrain-everything",
+                    "embedding_model": settings.PRESET,
+                    "embedding_dimensions": 768,
+                },
+            )
+
+    monkeypatch.setattr(setup, "cli", fake)
+    setup.main()
+    setup.main()
+    status = setup.home() / "aio-status.json"
+    journal = setup.home() / "aio-setup.json"
+    before = journal.read_bytes()
+    assert setup.read(status) == {
+        "state": "awaiting_import",
+        "source": "brain",
+    }  # nosec B101
+    assert not any(
+        (run / p).exists() for p in ("source", "path", "ready", "scheduled")
+    )  # nosec B101
+    assert note.read_bytes() == b"original\n"  # nosec B101
+    with pytest.raises(setup.SetupError):
+        index.index("brain")
+    row["id"] = "my-brain"
+    with pytest.raises(setup.SetupError):
+        setup.main(approve=True)
+    row["id"] = "brain"
+    (mount / ".git").mkdir()
+    with pytest.raises(setup.SetupError):
+        setup.main(approve=True)
+    (mount / ".git").rmdir()
+    assert journal.read_bytes() == before  # nosec B101
+    with monkeypatch.context() as scoped:
+        scoped.setattr(setup, "verify_writer", lambda *args: str(mount.parent))
+        with pytest.raises(setup.SetupError):
+            setup.main(approve=True)
+    setup.main(approve=True)
+    assert not (run / "ready").exists()  # nosec B101
+    setup.main()
+    assert (run / "scheduled").exists()  # nosec B101
+    with pytest.raises(setup.SetupError):
+        setup.main(approve=True)
+    assert (run / "ready").read_text().strip() == "brain"  # nosec B101
+    assert (setup.home() / "need-first-sync").is_file()  # nosec B101
 
 
 def test_resumes_without_overwriting_existing_options(brain, monkeypatch):

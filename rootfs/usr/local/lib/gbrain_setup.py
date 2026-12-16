@@ -286,6 +286,8 @@ def fresh_plan(mount):
         "mount": str(mount.resolve()) if mounted else "",
         "inode": mount.stat().st_ino if mounted else None,
         "options": fingerprint(args, flags),
+        "plain_import_pending": source == "brain"
+        and not ((mount / ".git").is_dir() and not (mount / ".git").is_symlink()),
     }
 
 
@@ -373,6 +375,7 @@ def resume(state, journal, config, mount):
             "phase": "configured",
             "source": source,
             "mount": state["mount"],
+            "plain_import_pending": state.get("plain_import_pending", False),
         },
     )
     return source, writer_path
@@ -443,6 +446,19 @@ def boot(mount, run):
             Path(writer_path) in {mount, mount.resolve()},
             "Unrecognized registered path.",
         )
+        if state and state.get("plain_import_pending"):
+            # Native plain-directory sync can rewrite the original Markdown
+            # even without embeddings. Pausing just the provider is insufficient.
+            save(
+                home() / "aio-status.json",
+                {"state": "awaiting_import", "source": source},
+            )
+            print(
+                "Automatic import paused. Back up plain files and review the "
+                "first import instructions before accepting Markdown changes.",
+                file=sys.stderr,
+            )
+            return
         atomic(run / "source", (source + "\n").encode())
         atomic(run / "path", (writer_path + "\n").encode())
     background = os.environ.get("AIO_BACKGROUND_TASKS", "").lower()
@@ -452,10 +468,40 @@ def boot(mount, run):
     print(f"GBrain setup complete for {source}. Check aio-status.json for indexing.")
 
 
-def main():
+def accept_plain_import(mount, run):
+    journal = home() / "aio-setup.json"
+    state = read(journal)
+    require(
+        state.get("version") == 1
+        and state.get("phase") == "configured"
+        and state.get("plain_import_pending") is True
+        and state.get("source") == "brain"
+        and mount.is_dir()
+        and not mount.is_symlink()
+        and not os.path.lexists(mount / ".git")
+        and state.get("mount") == str(mount.resolve())
+        and (home() / "need-first-sync").is_file()
+        and not os.path.lexists(run / "ready")
+        and read(home() / "aio-status.json")
+        == {"state": "awaiting_import", "source": "brain"},
+        "No matching plain folder is waiting for its first import.",
+    )
+    require(
+        source_at(sources(), mount) == "brain"
+        and Path(verify_writer("brain", mount)) == mount,
+        "Check the original source and writer before accepting import.",
+    )
+    save(journal, {**state, "plain_import_pending": False})
+    print("Accepted first import. Restart this container and check aio-status.json.")
+
+
+def main(*, approve=False):
     home().mkdir(mode=0o700, exist_ok=True)
     with (RUN / "setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if approve:
+            accept_plain_import(MOUNT, RUN)
+            return
         for name in ("ready", "source", "path", "scheduled"):
             (RUN / name).unlink(missing_ok=True)
         boot(MOUNT, RUN)
@@ -463,7 +509,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        require(
+            sys.argv[1:] in ([], ["--accept-plain-import"]), "Unknown setup option."
+        )
+        main(approve=bool(sys.argv[1:]))
     except SetupError as exc:
         print(f"GBrain setup stopped. {exc}", file=sys.stderr)
         sys.exit(1)

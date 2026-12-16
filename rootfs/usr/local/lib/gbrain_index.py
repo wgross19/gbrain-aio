@@ -96,7 +96,8 @@ def index(source):
         return
     if not legacy:
         require(
-            read(journal)["source"] == source,
+            (state := read(journal))["source"] == source
+            and not state.get("plain_import_pending"),
             "Source changed before first sync. Review the selected source.",
         )
     config = read(home() / "config.json")
