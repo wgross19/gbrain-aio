@@ -1,22 +1,13 @@
-# Upstream Tracking
+# Tracking GBrain
 
-Upstream tracking is owned by `aio-fleet`, not by app-local scripts. This repo declares upstream metadata in `.aio-fleet.yml`; the central `aio-fleet/fleet.yml` remains the source for generated manifests and control-plane policy.
+[The package manifest](../.aio-fleet.yml) declares a stable GitHub tag monitor for [garrytan/gbrain](https://github.com/garrytan/gbrain/tags). Fleet opens a pull request to change `UPSTREAM_VERSION` and `GBRAIN_GIT_SHA` in the [Dockerfile](../Dockerfile). Check that the resolved upstream tag matches the pinned commit. Review Bun and Caddy changes independently. Exercise both architectures and inspect any new schema migrations before approving the selected source.
 
-## Required Inputs
+Change the monitor in [Fleet](https://github.com/wgross19/aio-fleet/blob/main/fleet.yml) first and export the app manifest. Review the signed diff, release notes, architecture support and changes affecting the [saved configuration](upgrading.md). A proposed update is not a published version.
 
-- Upstream name and source repository: `garrytan/gbrain`.
-- Dockerfile ARG that pins the upstream version: `GBRAIN_GIT_SHA`.
-- Update strategy: `pr` for safe single-image bumps, `notify` for multi-image stacks that need manual review.
+With sibling checkouts, run this from the Fleet root.
 
-## GBrain-Specific Note
-
-GBrain is tracked by a Git commit SHA (`GBRAIN_GIT_SHA`), not a released Docker image. The Dockerfile checks out the pinned SHA and verifies `rev-parse HEAD` matches before building. When configuring the central upstream monitor, ensure it can express a Git-SHA pin rather than only a release/digest. If the central monitor cannot express this cleanly, that is a small `aio-fleet` extension, not a reason to redesign the container.
-
-## Validation
-
-Run this from `aio-fleet` after changing upstream metadata or Dockerfile pins:
-
-```bash
-uv run aio-fleet validate --repo gbrain-aio
-uv run aio-fleet release status --repo gbrain-aio
+```sh
+uv run aio-fleet validate-repo --repo gbrain-aio --repo-path ../gbrain-aio
 ```
+
+Run the unit and integration suites listed in the manifest in the app checkout. Follow the [release checklist](release-checklist.md) before promotion.

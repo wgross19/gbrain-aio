@@ -1,49 +1,21 @@
-# Power User Guide
+# Advanced GBrain settings
 
-Advanced configuration for the gbrain-aio container.
+Check [installation](../README.md) for the public form and [upgrading](upgrading.md) before changing any mount. The [configuration reference](customization-guide.md) describes source settings. Confirm each one exists in your image.
 
-## Model Configuration
+## Embeddings and chat
 
-The container routes embeddings and openai-compat chat through `OLLAMA_BASE_URL`. The default points at a local Ollama.
+Set `OLLAMA_BASE_URL` to a reachable OpenAI-compatible endpoint, for example `http://<ollama-host>:11434/v1`. The default embedding model is `ollama:embeddinggemma` with 768 dimensions. Confirm that the server has the model. An empty endpoint is not proof of a working embedding pipeline. Test search and a new embedding. Preserve the existing model and width when updating a populated installation.
 
-- Embeddings: `ollama:embeddinggemma:latest` @ 768d.
-- Chat, expansion, dream, think: openai-compat recipe URL-overridden to `OLLAMA_BASE_URL` (local Ollama `/v1`).
+Set `CHAT_MODEL` to an available model appropriate for the data. A model served through a local endpoint can still use a cloud service. Check the provider before sending private material. Apply persistent changes through the template and verify them after recreation.
 
-To change the model, set the model pins inside the container after first boot:
+## OAuth, TLS and MCP
 
-```bash
-docker compose --env-file .env exec -T gbrain-aio gosu gbrain env HOME=/var/lib/gbrain gbrain models set ...
-```
+The admin dashboard and MCP share one HTTPS origin, normally `https://<server>:3132`. For a custom host port or name, make the public URL, certificate names and OAuth origin agree. Verify the certificate independently before trusting it. With the consolidated mapping, the public certificate is under `caddy/certs/ca.pem` in Appdata Root. For split storage, look under `certs/` on the Caddy mount. Never distribute the private key.
 
-## OAuth and MCP
+Register scoped OAuth clients for the intended source. Agents use MCP and never receive `DATABASE_URL`. An existing page can be readable while writing is blocked. Verify both operations with a test page.
 
-The admin dashboard and MCP share the HTTPS origin `https://<lan>:3132`.
+## Storage and maintenance
 
-- Register a scoped OAuth client for Hermes or another agent.
-- The client must be scoped to the mounted brain source (fixed id `brain`).
-- Agents connect only through MCP. They never receive `DATABASE_URL`.
+Use the Brain Path for documents, separate from appdata. New templates map it to `/source/brain` with source ID `brain`. Check `BRAIN_UID` and `BRAIN_GID` against actual ownership before changing them. The defaults are `99` and `100`. Back up the document repository, including hidden files, and its matching database, home and TLS state.
 
-## Brain Repo
-
-- `BRAIN_PATH` is the host path to the brain markdown repo. It must be a git repo.
-- The source id is fixed to `brain`; the brain mount target is `/source/brain`.
-- `BRAIN_UID` / `BRAIN_GID` control the bind-mount ownership. Unraid default is `99:100`.
-
-## TLS
-
-- Caddy mints a persistent self-signed cert on first boot.
-- The CA is written to `caddy/certs/ca.pem`.
-- Trust it once on any phone or WebView that opens `/admin`.
-- The cert is reused across restarts; it is not rotated on every start.
-
-## Maintenance
-
-In-container s6, not Hermes cron:
-
-- Autopilot every 30 minutes: `gbrain autopilot --repo /source/brain --interval 1800 --no-worker`
-- Nightly 02:00: `gbrain dream --dir /source/brain` (waits if a cycle holds the lock)
-- Weekly Monday 06:00: `gbrain doctor --json` → `~/.gbrain/last-doctor.json`
-- Optional `DOCTOR_REMEDIATE_MAX_USD` runs `gbrain doctor --remediate --max-usd N` for that run only
-- Optional `BRAIN_GIT_PUSH_URL` pushes the mounted brain after a successful `autopilot-cycle` (no force-push). Do not point a test copy at a live canonical remote.
-
-`self_upgrade.mode` should stay `notify`, never `auto`.
+The s6 services schedule autopilot every 30 minutes, dream at 02:00 and doctor on Monday at 06:00 by default. Check the configured time zone. Keep self-upgrade in notify mode so the installed build remains identifiable. Leave optional remediation and Git push settings disabled on recovery copies. Do not let two instances write to one share or push to the same remote.

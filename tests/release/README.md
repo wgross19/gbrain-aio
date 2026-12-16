@@ -1,8 +1,6 @@
 # Release qualification suite (`tests/release`)
 
-GBrain-only release gate for the `gbrain-aio` image. Candidate CI runs
-exactly `python -m pytest -q tests/release` from the repo root on a GH
-ephemeral native runner.
+This suite checks a specific GBrain replacement pair. With the prerequisites below, run `python -m pytest -q tests/release` from the app root. Check the integration gate and receipts for which images and platforms actually ran. Use the [release checklist](../../docs/release-checklist.md) for the separate promotion requirements.
 
 ## Contract (strict, fail-fast)
 

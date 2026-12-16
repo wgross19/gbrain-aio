@@ -1,15 +1,16 @@
 # Tests
 
-Lifecycle and policy tests for the gbrain-aio image.
+The application suite covers lifecycle and policy. See the [release qualification suite](release/README.md) for digest-based replacement, [update guide](../docs/upgrading.md) for user checks and [release checklist](../docs/release-checklist.md) for promotion requirements.
 
 ## Layout
 
+- `tests/test_legacy_storage.py`, `tests/test_credentials.py` and `tests/test_xml_env_contract.py` cover layout checks, credential handling and the XML contract.
 - `tests/test_dockerfile_policy.py` — static checks (no Docker). Verifies the
   security invariants in `compose.yaml`, `Dockerfile`, and `rootfs/`: Postgres
   is never published, no agent `DATABASE_URL`, only 3132 is published, the
   cert is reused, the worker is supervised, and the upstream SHA is pinned.
 - `tests/integration/test_container_runtime.py` — Docker-backed lifecycle
-  tests. Covers the 11 required checks: image starts, Postgres initializes,
+  tests. Checks include the following behaviors. The container starts, Postgres initializes,
   GBrain starts, Caddy starts, external health works, Postgres is not
   published, persistent data survives restart, required env is enforced,
   the bundled cert is generated and reused, the mounted brain path behaves,
