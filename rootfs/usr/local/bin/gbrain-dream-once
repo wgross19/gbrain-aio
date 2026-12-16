@@ -10,13 +10,13 @@ load_runtime
 PATH_BRAIN="$(source_path)"
 
 locked() {
-  printf '%s' "${1:-}" | grep -Eq 'cycle_already_running|already running\. \(locked\)'
+  grep -Eq 'cycle_already_running|already running\. \(locked\)' <<<"${1:-}"
 }
 
 tries=0
 while [ "${tries}" -lt 60 ]; do
   set +e
-  out="$(gbrain_as gbrain dream --dir "${PATH_BRAIN}" 2>&1)"
+  out="$(gbrain_as gbrain dream --dir "${PATH_BRAIN}" --source "$(source_name)" 2>&1)"
   rc=$?
   set -e
   printf '%s\n' "${out}"

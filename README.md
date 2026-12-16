@@ -10,60 +10,36 @@ Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and 
 
 GBrain is a self-hosted second brain. Point an AI agent harness at it and it becomes your persistent memory and knowledge store. **`gbrain-aio` packages GBrain so you can run it as a hosted GBrain MCP server** for agent frameworks like **Hermes Agent, OpenClaw, Codex**, and any harness that speaks MCP. Agents connect to it over HTTPS and get queryable memory — not a raw database.
 
-## The problem it solves
+## What runs in the container
 
-GBrain will not just run. A real deployment needs five things bolted together:
+Caddy serves the admin page and MCP over HTTPS on port 3132. GBrain listens on loopback at 3131. PostgreSQL 17 and pgvector stay inside the container. Use scoped MCP credentials for agents. Never share the database URL with them.
 
-1. **PostgreSQL + pgvector** — all data + vector embeddings live here
-2. **A reverse proxy** — the admin UI and MCP endpoint need HTTPS
-3. **A job worker** — background maintenance, nightly "dream," weekly doctor
-4. **Embedding + chat models** — Ollama for embeddings, plus a chat model
-5. **A build** — GBrain has no official Docker image
+## Local embeddings in the next release
 
-Wiring those by hand on Unraid is the whole problem. `gbrain-aio` does it for you.
+**These changes are in the source build. Check the [released image](https://github.com/wgross19/gbrain-aio/releases) and [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) before using them.** Earlier builds may select cloud chat models when you supply only an Ollama URL. On an existing brain, check your saved routing before connecting a provider.
 
-## What you get in this container
+1. On the Ollama server, run `ollama pull embeddinggemma`. Verify it serves the model locally.
+2. In **Ollama Base URL**, enter an address reachable from the container, such as `http://ollama:11434/v1` on a shared Docker network. Leave both model fields for chat blank. The embedding preset is `ollama:embeddinggemma` at 768 dimensions.
+3. To connect later, leave the URL blank at first. Supply the URL and restart when ready to send the selected library there. The first index checks for missing vectors. For intentional keyword-only use, choose `none` under **Embedding Model** at first install. Switching a keyword-only database to a different vector width requires a migration.
+4. Check `gbrain-home/.gbrain/aio-status.json` under Appdata Root and retrieve a known document through the intended client. HTTP health alone says nothing about embedding coverage.
 
-**GBrain, running with its full default setup** — the reason you're here:
+See the [settings guide](docs/customization-guide.md) for alternate models, independent chat and background tasks, and [first-index states](docs/self-sufficient-spec.md#checking-first-index-progress).
 
-- **The GBrain HTTP + MCP server** on `127.0.0.1:3131`, fronted by Caddy TLS on `3132`
-- **The job supervisor** — runs background work
-- **Autopilot** — self-maintenance every 30 min
-- **Nightly dream** (02:00) and **weekly doctor** (Monday 06:00)
-- **Schema + sources pre-wired** — `gbrain-everything`, your source federated, sync queued
+## Which source receives my documents?
 
-Plus the supporting infrastructure, all in the same container:
+| Starting point in this build | First setup |
+| --- | --- |
+| New empty Brain Path | GBrain creates the native `default` source there, initializes Git and selects it for writes. |
+| Existing Markdown folder or tracked Git repository on a new installation | The wrapper adds `brain`, keeps it out of federated search and selects it for writes. Grant access explicitly. Back up first. Sync can normalize front matter. |
+| Existing GBrain database and home | The wrapper resolves the registered mount. It preserves the actual ID, user-selected default, access and embedding configuration. [Check the writer before replacing a container](docs/upgrading.md). |
 
-- **PostgreSQL 17 + pgvector** — loopback only, never published
-- **Caddy TLS** — the public face
-- **Embedding support** — `ollama:embeddinggemma` @ 768d
-
-Pinned to official `garrytan/gbrain` releases. Agents connect only through HTTPS — Postgres is never handed to them.
-
-## Embeddings & models
-
-The default embedding setup uses `ollama:embeddinggemma` at 768 dimensions. Provide a reachable Ollama endpoint with that model available. Set `OLLAMA_BASE_URL` for your installation and test it from the container network. A working HTTPS page alone does not demonstrate embeddings or chat.
-
-The advanced fields allow model and provider overrides. Confirm model availability and embedding width before importing data. Changing a populated brain's model or vector width is a separate migration. See the [configuration guide](docs/customization-guide.md).
-
-## First boot does the setup for you
-
-Start empty, and the container:
-
-1. Runs `gbrain init` with `ollama:embeddinggemma` @ 768d
-2. Git-inits the brain if it is not a repo
-3. Registers and federates your source
-4. Writes sync paths and enables the `gbrain-everything` schema
-5. Sets model routing for Ollama
-6. Enqueues a sync once `/health` is up
-
-No `docker exec` required.
+The host folder name can differ from the source ID. A second source does not change the destination selected by initial setup. The wrapper leaves later choices to you.
 
 ## Install on Unraid
 
 1. In **Apps**, select **gbrain-aio**. Choose a dedicated Appdata Root for `/data/aio` and a separate, backed-up Brain Path at `/source/brain`. Use a new empty folder for a fresh brain.
 2. Set an alphanumeric `POSTGRES_PASSWORD` and a private `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` of at least 32 characters. Save both securely. Keep existing values during an upgrade.
-3. Set `GBRAIN_LAN_BIND` to the Unraid host's LAN IP, check the HTTPS port (default `3132`) and set the model endpoint. Check that the public URL and certificate match the address you will use.
+3. Set `GBRAIN_LAN_BIND` to the Unraid host's LAN IP, check the HTTPS port (default `3132`) and check the provider choices on your installed version. Check that the public URL and certificate match the address you will use.
 4. Apply and wait for initialization. Verify the installation's CA certificate before trusting it. Open `https://<server>:<host-port>/admin/` and sign in with the bootstrap token.
 5. Add a disposable document, find it again and test your agent's authenticated MCP connection before importing a real collection.
 
@@ -71,7 +47,7 @@ No `docker exec` required.
 
 - Unraid (with Community Applications) or any Docker host
 - A LAN IP you control
-- An embedding provider reachable from the container. The default setup uses Ollama.
+- For semantic search, an embedding provider reachable from the container. Local Ollama runs separately.
 
 ## Not included
 

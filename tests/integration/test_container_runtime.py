@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -190,6 +191,31 @@ def test_mounted_brain_path_is_visible(runtime: DockerRuntime) -> None:
             # Bootstrap chowns it to BRAIN_UID:BRAIN_GID (99:100).
             result = c.exec("stat -c '%u:%g' /source/brain")
             assert result.stdout.strip() == "99:100"  # nosec B101
+            assert c.read_text("/run/gbrain-aio/source").strip() == "default"
+            assert not c.path_exists("/run/gbrain-aio/scheduled")
+            config = json.loads(c.read_text("/var/lib/gbrain/.gbrain/config.json"))
+            assert config["embedding_model"] == "ollama:embeddinggemma"
+            assert config["embedding_dimensions"] == 768
+            assert "chat_model" not in config and "expansion_model" not in config
+            c.exec(
+                "cmp /source/.gbrain-owner-*.json "
+                "/var/lib/gbrain/.gbrain/persistence/source-parent-reservation.json"
+            )
+            for _ in range(90):
+                status = c.exec(
+                    "cat /var/lib/gbrain/.gbrain/aio-status.json", check=False
+                )
+                if (
+                    status.returncode == 0
+                    and json.loads(status.stdout)["state"] == "waiting_for_ollama"
+                ):
+                    break
+                time.sleep(1)
+            else:
+                pytest.fail(
+                    "Service answered, but deferred provider state was never recorded"
+                )
+            assert c.path_exists("/var/lib/gbrain/.gbrain/need-first-sync")
 
 
 # --- 11. Worker startup does not silently fail --------------------------------
@@ -208,8 +234,6 @@ def test_worker_process_runs(runtime: DockerRuntime) -> None:
 
 @pytest.mark.timeout(300)
 def test_generated_password_survives_restart(runtime: DockerRuntime) -> None:
-    import json
-
     env = {"POSTGRES_PASSWORD": str(), "AIO_GENERATE_SECRETS": "true"}
     with docker_volume("brain-diagnostics") as source:
         with runtime.container(

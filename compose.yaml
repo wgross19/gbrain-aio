@@ -1,47 +1,14 @@
-# =============================================================================
-# gbrain-aio — Compose reference for the Unraid DockerMan XML template
-# =============================================================================
-# This file is the RUNTIME reference. It is intentionally annotated so a
-# maintainer can translate every element into the Unraid "DockerMan" XML
-# template format (Community Applications <Template>). The XML lives in the
-# catalog repo; this Compose file stays the source of truth for behavior.
-#
-# DockerMan XML mapping cheat-sheet (what each block becomes):
-#   name:            -> <Name>gbrain-aio</Name>
-#   image:           -> <Repository>gbrain-aio:v0.46.14.0</Repository>
-#   restart:         -> <RestartPolicy>unless-stopped</RestartPolicy>
-#   environment:     -> <Config Name="..." Target="..." Mode="..." Type="Variable"/>
-#   ports:           -> <Config Name="..." Target="3132" HostPort="..." Mode="host" Type="Port"/>
-#   volumes:         -> <Config Name="..." Target="..." HostPath="..." Mode="rw|ro" Type="Path"/>
-#   healthcheck:     -> <HealthCheck> (Unraid 6.12+)
-#   extra_hosts:     -> <ExtraHosts>host.docker.internal:host-gateway</ExtraHosts>
-#   security_opt:    -> <Privileged>false</Privileged> + <CapAdd>/<CapDrop>
-#
-# SECURITY INVARIANTS (do not relax in the XML):
-#   - Postgres listens on 127.0.0.1 INSIDE the container. NEVER publish 5432.
-#   - Agents/Hermes never receive DATABASE_URL. MCP is the only agent path.
-#   - The only published port is 3132 (HTTPS via Caddy).
-# =============================================================================
-
+# Build from this checkout with the Dockerfile's immutable upstream pins.
+# Keep the original project, bind paths and deployed image digest for rollback.
+# This file is for Compose. Unraid uses the separately released template.
 name: gbrain-aio
 
 services:
   gbrain-aio:
-    # --- Build (Unraid: has_build=1, "Build" button in the template) ---------
-    # DockerMan XML does not express build args directly; the template ships a
-    # prebuilt image and the build is done by the App Factory pipeline. These
-    # args pin the exact upstream source so a rebuild is reproducible.
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        # Pin the official garrytan/gbrain commit. Bump to upgrade.
-        GBRAIN_GIT_SHA: ${GBRAIN_GIT_SHA:-864dec4f199f420dba1ea6c5bc72e824e09de978}
-        BUN_IMAGE: ${BUN_IMAGE:-oven/bun:1.3.10}
-
-    # --- Image (Unraid: <Repository>) ----------------------------------------
-    # The prebuilt image the template installs. Overridable via .env.
-    image: ${GBRAIN_AIO_IMAGE:-gbrain-aio:v0.46.14.0}
+    image: ${GBRAIN_AIO_IMAGE:-gbrain-aio:local}
 
     # --- Restart policy (Unraid: <RestartPolicy>) ----------------------------
     restart: unless-stopped
@@ -52,8 +19,9 @@ services:
     environment:
       # Postgres superuser. Keep "gbrain". (Variable)
       POSTGRES_USER: ${POSTGRES_USER:-gbrain}
-      # Postgres password. REQUIRED, alphanumeric only. (Variable, secret)
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Keep the original credential. Fresh installations can generate one.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      AIO_GENERATE_SECRETS: ${AIO_GENERATE_SECRETS:-true}
       # Postgres database name. Keep "gbrain". (Variable)
       POSTGRES_DB: ${POSTGRES_DB:-gbrain}
       # Postgres binds to loopback INSIDE the container. Do not expose. (Fixed)
@@ -73,21 +41,19 @@ services:
       # UID/GID for the brain repo bind mount (Unraid default 99:100). (Variable)
       BRAIN_UID: ${BRAIN_UID:-99}
       BRAIN_GID: ${BRAIN_GID:-100}
-      # Name of the mounted brain source. Must equal basename(BRAIN_PATH). (Variable)
-      # Ollama openai-compat endpoint for embeddings + chat. (Variable)
+      # The registered source ID is independent of the host folder name.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
-      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-ollama}
-      # Together key: only needed in CHAT_PROVIDER=together legacy mode. (Variable)
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
-      # Chat provider: empty/ollama = raw ollama recipe; together = legacy redirect.
+      # Leave the provider blank to skip installing a chat model.
       CHAT_PROVIDER: ${CHAT_PROVIDER:-}
-      # Chat model name when OLLAMA_BASE_URL is set. (Variable)
-      CHAT_MODEL: ${CHAT_MODEL:-deepseek-v4-flash:cloud}
-      # Embedding + schema overrides. Empty = proven keyless defaults. (Variable)
+      CHAT_MODEL: ${CHAT_MODEL:-}
+      # Leave blank for EmbeddingGemma, or set none for keyword-only search.
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-}
       SCHEMA_PACK: ${SCHEMA_PACK:-}
       # Schedules. Empty = baked defaults (1800s / 02:00 / Monday 06:00). (Variable)
+      AIO_BACKGROUND_TASKS: ${AIO_BACKGROUND_TASKS:-}
       AUTOPILOT_INTERVAL: ${AUTOPILOT_INTERVAL:-}
       DREAM_AT: ${DREAM_AT:-}
       DOCTOR_DAY: ${DOCTOR_DAY:-}
@@ -97,7 +63,7 @@ services:
       # Extra TLS cert SAN entries (manual fallback; tailnet auto-derives). (Variable)
       CERT_EXTRA_DNS: ${CERT_EXTRA_DNS:-}
       CERT_EXTRA_IPS: ${CERT_EXTRA_IPS:-}
-      # Universal passthrough for ANY gbrain config key (key=value pairs). (Variable)
+      # Initial non-secret, supported advanced settings.
       GBRAIN_EXTRA_CONFIG: ${GBRAIN_EXTRA_CONFIG:-}
       # Env-only passthrough (allowlisted keys). (Variable)
       GBRAIN_EXTRA_ENV: ${GBRAIN_EXTRA_ENV:-}
@@ -110,6 +76,9 @@ services:
       SKILLOPT_ENABLED: ${SKILLOPT_ENABLED:-}
       NIGHTLY_QUALITY_PROBE: ${NIGHTLY_QUALITY_PROBE:-}
       PARSER_PROBE_ENABLED: ${PARSER_PROBE_ENABLED:-}
+      AIO_BACKUP_ENABLED: ${AIO_BACKUP_ENABLED:-false}
+      AIO_BACKUP_DAILY: ${AIO_BACKUP_DAILY:-7}
+      AIO_BACKUP_WEEKLY: ${AIO_BACKUP_WEEKLY:-4}
       # Optional vendor keys, read by the gateway directly from env. (Variable)
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -136,9 +105,8 @@ services:
       - ${APPDATA_ROOT:-/mnt/user/appdata/Compose/gbrain-aio}:/data/aio
       # The brain markdown repo. Host share -> fixed container target. (Path, rw)
       - ${BRAIN_PATH:?set BRAIN_PATH to your Unraid brain share}:/source/brain
-      # Caddy config is baked into the image (rendered at start from the template).
-      # The single appdata root carries data/postgres, gbrain-home, caddy. (Path, rw)
-      - ${APPDATA_ROOT:-/mnt/user/appdata/Compose/gbrain-aio}:/data/aio
+      # Optionally add a separate private host directory at /backups.
+      # Keep any original read-only /session-logs mapping.
 
     # --- Healthcheck (Unraid: <HealthCheck>) ---------------------------------
     # Probes the internal GBrain HTTP health endpoint. 120s start grace for

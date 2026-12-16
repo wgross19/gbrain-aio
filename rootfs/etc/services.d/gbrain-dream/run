@@ -8,7 +8,7 @@ set -euo pipefail
 
 load_runtime
 wait_postgres
-wait_config
+wait_scheduled
 
 while true; do
   /usr/local/bin/gbrain-sleep-until "$(dream_at)"

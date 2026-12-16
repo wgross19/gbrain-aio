@@ -44,6 +44,7 @@ if [ -s "${OUT}.tmp" ]; then
 else
   rm -f "${OUT}.tmp"
   log "warn: first-boot doctor produced no output"
+  exit 1
 fi
 
 rm -f "${MARKER}"
