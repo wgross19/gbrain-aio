@@ -1,12 +1,12 @@
 # Spec — Self-sufficient gbrain-aio
 
-Status: **implemented on main** (2026-09-11, commit `48bebe3`). Supersedes the original PR #2 design. XML-trigger contract enforced by `tests/test_xml_env_contract.py`.
+This is a historical design record for commit `48bebe3` on September 11, 2026. Its field list and first-boot assumptions are specific to that revision. For current behavior use the [configuration guide](customization-guide.md), [storage checks](../rootfs/usr/local/lib/aio-layout.sh) and [update and recovery instructions](upgrading.md).
 
 Goal: a new Unraid user fills the template, clicks Apply, and the container starts healthy, indexes the mounted brain (fresh OR preexisting), and keeps itself fresh. No Hermes cron and no `docker exec` required for default maintenance.
 
 ## Product rules
 
-0. Single appdata root: one host mount `AIO_APPDATA` (default `/mnt/user/appdata/gbrain-aio` → `/data/aio`). Postgres data, gbrain-home, and Caddy certs are sub-folders created by bootstrap. Existing installs are adopted automatically (legacy split layout copied once, only if the target is empty).
+0. Single appdata root: one host mount `AIO_APPDATA` (default `/mnt/user/appdata/gbrain-aio` → `/data/aio`). Postgres data, gbrain-home, and Caddy certs are sub-folders created by bootstrap. Do not assume every split installation can be adopted. The current bootstrap can reject ambiguous, incompatible or incomplete destinations. Preserve the original layout and verify an isolated restore.
 
 1. Generic template only. No homelab IPs, repo names, or operator-specific comments.
 2. Empty optional fields mean off; script defaults apply when a field is empty.

@@ -1,6 +1,6 @@
-# Customization Guide
+# GBrain configuration reference
 
-How to adapt gbrain-aio without touching the image. The Unraid XML is the trigger surface: every runtime feature or variable is reachable by changing a `<Config>` entry.
+Use [installation](../README.md) for the published form and [upgrading](upgrading.md) for existing systems. This reference describes [the source template](../gbrain-aio.xml). Check the [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) and target image before using newer fields.
 
 ## The trigger model
 
@@ -15,7 +15,7 @@ Precedence: explicit XML/env value > existing brain `config.json` > script defau
 
 ## Field reference
 
-### Required (no defaults — install fails without them)
+### Values to supply on the published form
 
 | Field                          | Why                                                                 |
 | ------------------------------ | ------------------------------------------------------------------- |
@@ -23,19 +23,20 @@ Precedence: explicit XML/env value > existing brain `config.json` > script defau
 | `GBRAIN_LAN_BIND`              | Unraid LAN IP. Feeds the TLS cert SAN and derives the public origin |
 | `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` | First `/admin` login, 32+ chars                                     |
 
-### Paths + port (always visible)
+### Storage and port
 
-| Path          | Default                                                |
-| ------------- | ------------------------------------------------------ |
-| Postgres Data | `/mnt/user/appdata/gbrain-aio/data/postgres`           |
-| GBrain Home   | `/mnt/user/appdata/gbrain-aio/gbrain-home`             |
-| Caddy Certs   | `/mnt/user/appdata/gbrain-aio/caddy`                   |
-| Brain Path    | `/mnt/user/my-brain` — must equal the share you create |
-| Web UI Port   | `3132` (HTTPS via Caddy; the only published port)      |
+| Target          | New installation                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `/data/aio`     | Map `/mnt/user/appdata/gbrain-aio` and keep `AIO_APPDATA=/data/aio`. Contains `data/postgres`, `gbrain-home` and `caddy`. |
+| `/source/brain` | Map a separate document share, by default `/mnt/user/my-brain`. The source ID is `brain`.                                 |
+| `/session-logs` | Optional read-only input. Limit access to the intended directory.                                                         |
+| `3132/tcp`      | HTTPS via Caddy. Match the external URL to the actual host mapping.                                                       |
 
-The brain mount target is fixed at `/source/brain` and the source id is fixed to `brain` — no name coupling to configure. Future sources follow the same rule: mount under `/source/<id>`, source id = basename.
+Existing installs can have split storage and a different document mount. Preserve those mappings. Do not combine a layout change with an image upgrade. [Storage validation](../rootfs/usr/local/lib/aio-layout.sh) can refuse ambiguous or incomplete data. Stop and check the backup if it does.
 
-### Models (advanced, empty = proven keyless defaults)
+Newer builds can generate a database password on **fresh** storage with `AIO_GENERATE_SECRETS` and support `/backups` with `AIO_BACKUP_ENABLED`, `AIO_BACKUP_DAILY` and `AIO_BACKUP_WEEKLY`. Follow [backup and recovery](../README.md#backup-and-recovery) only when the released image supports those commands.
+
+### Models
 
 | Field                  | Empty →                                | Set →                                           |
 | ---------------------- | -------------------------------------- | ----------------------------------------------- |
@@ -64,7 +65,7 @@ The brain mount target is fixed at `/source/brain` and the source id is fixed to
 
 Single-origin rule: one input (`GBRAIN_LAN_BIND`) drives both the cert identity and the OAuth origin. Override `GBRAIN_PUBLIC_URL` only for a custom port, DNS name, reverse proxy, or Tailscale origin.
 
-**Tailscale:** enable Unraid's per-container Tailscale toggle → authenticate in the container's Tailscale panel → the next boot derives the origin from the MagicDNS name and adds it (plus the 100.x IP) to the cert SAN automatically. Two boots total; no name is ever typed into the template. `TS_PUBLIC_URL=off` keeps the LAN origin.
+With per-container Tailscale, verify the authenticated MagicDNS name, certificate names and resulting origin after restart. `TS_PUBLIC_URL=off` keeps the LAN origin.
 
 ### Keys (advanced, masked)
 
@@ -100,7 +101,7 @@ The XML brain path decides everything at first boot:
 - **Preexisting repo (existing share):** same chain, plus the idempotent backfill (`extract links --source db`, `extract timeline --source db`) runs **after the first sync completes**, populating `links` + `timeline_entries` per upstream docs Step 4.5. No manual exec.
 - **Existing install (config.json present):** init, markers, and one-shots are skipped entirely; only source re-registration/federation is checked.
 
-Verification receipts land in `/var/lib/gbrain/.gbrain/`: `first-doctor.done`, `graph-backfill.done`, `last-doctor.json` (also written by the weekly doctor).
+Look in `gbrain-home/.gbrain/` under the consolidated root or `/var/lib/gbrain/.gbrain/` in a split container for `first-doctor.done`, `graph-backfill.done`, `last-doctor.json` (also written by the weekly doctor).
 
 ## Files You Will Almost Always Touch
 
@@ -121,7 +122,7 @@ Verification receipts land in `/var/lib/gbrain/.gbrain/`: `first-doctor.done`, `
 
 ## CI and Publishing
 
-The central `aio-fleet` control plane publishes from `main` once registry and GitHub App secrets are configured. Before enabling: `validate-repo`, `pytest tests/ -m integration`, all repository secrets, XML/icon/package names confirmed, upstream monitor matches the stable channel, `CHANGELOG.md` and the XML `<Changes>` block agree.
+Use [the release checklist](release-checklist.md). Fleet checks on an app PR do not prove registry publication, catalog synchronization or migration on an installed Unraid server.
 
 ## Security invariants (do not relax in the XML)
 

@@ -1,34 +1,17 @@
-# Releases
+# GBrain AIO releases
 
-This repo uses normal semver releases such as `v0.1.0`, not upstream-aligned GBrain versions.
+For an installed container, follow [Updating GBrain](upgrading.md) before pulling an image or changing a saved template.
 
-## Release Model
+## What identifies a release
 
-- App repos publish from `main` through the central `aio-fleet` control plane after required validation passes.
-- Formal changelog entries and GitHub Releases are release-driven, not automatic for every merge.
-- The XML `<Changes>` block is generated from `CHANGELOG.md` during release preparation. Do not edit it manually.
+[The package manifest](../.aio-fleet.yml) selects `changelog-version`. A formal [GitHub release](https://github.com/wgross19/gbrain-aio/releases) uses the package version in the [changelog](../CHANGELOG.md), for example `v0.60.764.0-aio.1`. The upstream version alone cannot distinguish wrapper revisions.
 
-## Tag Scheme
+The Unraid [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) resolves `dub19/gbrain-aio:latest`. Fleet also targets `ghcr.io/wgross19/gbrain-aio`. Record the actual registry digest, platform (Linux AMD64 and ARM64) and corresponding commit. A moving tag can differ from the most recent GitHub release. Neither a tag name nor a commit on `main` proves which bytes a user is running.
 
-Every normal `main` publish emits Docker Hub and GHCR tags for:
+## How to release
 
-- `latest`
-- the upstream version, such as `0.46.14.0`
-- `sha-<commit>`
+1. Read [Fleet's release model](https://github.com/wgross19/aio-fleet/blob/main/docs/release-model.md) and check the [application route](https://github.com/wgross19/aio-fleet/blob/main/production.json) before selecting a workflow. A hold stops publication. A sealed channel requires the [protected process](https://github.com/wgross19/aio-fleet/blob/main/docs/production.md). Never fall back to another writer to avoid a gate.
+2. Review the [upstream change](upstream-tracking.md), generated release PR, changelog and date-first XML `<Changes>`. Run the [release checklist](release-checklist.md). Check the exact candidate and the prior installations separately from a clean install.
+3. Complete the applicable protected approvals and verify both registries against the approved digests. Confirm the release record identifies the intended code. Only then promote the corresponding XML and icon to [awesome-unraid](https://github.com/wgross19/awesome-unraid). Verify the Community Applications listing independently.
 
-Formal release publishes add the exact changelog release tag, such as `0.46.14.0-aio.1`.
-
-## Release Commands
-
-Run these from the `aio-fleet` checkout:
-
-```bash
-uv run aio-fleet release status --repo gbrain-aio
-uv run aio-fleet release prepare --repo gbrain-aio --dry-run
-uv run aio-fleet release publish --repo gbrain-aio --dry-run
-uv run aio-fleet registry verify --repo gbrain-aio --sha <commit-sha> --dry-run --verbose
-```
-
-## Upstream Tracking
-
-The Dockerfile pins the official `garrytan/gbrain` commit via `GBRAIN_GIT_SHA`. Upstream bumps are initiated centrally with `aio-fleet upstream monitor`, which opens a PR for human review. Never auto-merge an upstream update without reviewing database, authentication, storage, and security effects.
+An app PR, a green build and an XML with `version="2"` are separate from publication. Do not direct users to an unreleased field or use a source checkout as a recovery image.

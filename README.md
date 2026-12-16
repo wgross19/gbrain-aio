@@ -1,6 +1,10 @@
 # gbrain-aio
 
-Run [GBrain](https://github.com/garrytan/gbrain) as one container — a hosted knowledge base **and MCP server** for AI agents. No Postgres setup, no reverse proxy, no worker to manage. Install the [Unraid template](gbrain-aio.xml), set a few values, and it's ready on first boot.
+Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and MCP server. One container includes PostgreSQL, Caddy and the background services.
+
+**Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version.
+
+**New installation?** Use the [published Community Applications listing](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml). The [source template](gbrain-aio.xml) contains changes that can precede distribution. The published listing currently requires a password.
 
 ## What this is for
 
@@ -38,10 +42,9 @@ Pinned to official `garrytan/gbrain` releases. Agents connect only through HTTPS
 
 ## Embeddings & models
 
-**A local Ollama is required** for embedding — the container indexes every document into vector space and needs `ollama:embeddinggemma` @ 768d to do it. **Only `embeddinggemma` is supported today.**
+The default embedding setup uses `ollama:embeddinggemma` at 768 dimensions. Provide a reachable Ollama endpoint with that model available. Set `OLLAMA_BASE_URL` for your installation and test it from the container network. A working HTTPS page alone does not demonstrate embeddings or chat.
 
-- **Ollama (required)** — the container uses `ollama:embeddinggemma` @ 768d. Point `OLLAMA_BASE_URL` at your local Ollama (e.g. `http://<lan>:11434`). A GPU is strongly recommended — large brains index and query much faster with GPU-backed embeddings.
-- **Chat / expansion models** — add an Anthropic, OpenAI, Gemini, DeepSeek, Groq, or Voyage API key, or route through the same Ollama instance. Leave chat model fields empty to keep defaults.
+The advanced fields allow model and provider overrides. Confirm model availability and embedding width before importing data. Changing a populated brain's model or vector width is a separate migration. See the [configuration guide](docs/customization-guide.md).
 
 ## First boot does the setup for you
 
@@ -56,19 +59,19 @@ Start empty, and the container:
 
 No `docker exec` required.
 
-## Install (Unraid, ~3 min)
+## Install on Unraid
 
-1. Install the template
-2. Keep an existing `POSTGRES_PASSWORD` (alphanumeric) and set `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` (32+ chars)
-3. Leave default appdata paths, set your LAN HTTPS origin, Apply
-4. Wait for init
-5. Open `https://<lan>:3132/admin/`, paste the token, trust the generated CA once
+1. In **Apps**, select **gbrain-aio**. Choose a dedicated Appdata Root for `/data/aio` and a separate, backed-up Brain Path at `/source/brain`. Use a new empty folder for a fresh brain.
+2. Set an alphanumeric `POSTGRES_PASSWORD` and a private `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` of at least 32 characters. Save both securely. Keep existing values during an upgrade.
+3. Set `GBRAIN_LAN_BIND` to the Unraid host's LAN IP, check the HTTPS port (default `3132`) and set the model endpoint. Check that the public URL and certificate match the address you will use.
+4. Apply and wait for initialization. Verify the installation's CA certificate before trusting it. Open `https://<server>:<host-port>/admin/` and sign in with the bootstrap token.
+5. Add a disposable document, find it again and test your agent's authenticated MCP connection before importing a real collection.
 
 ## Requirements
 
 - Unraid (with Community Applications) or any Docker host
 - A LAN IP you control
-- **Ollama** at `http://<lan>:11434` for embeddings (GPU recommended)
+- An embedding provider reachable from the container. The default setup uses Ollama.
 
 ## Not included
 
@@ -76,13 +79,15 @@ No `docker exec` required.
 
 ## Persistence
 
-Back up the brain repo, Postgres data, and Caddy certs under `/mnt/user/appdata/gbrain-aio/` if you care about the instance.
+Back up the actual Brain Path separately from the Appdata Root. The default root holds `data/postgres`, `gbrain-home` and `caddy`. Older installations may have separate mounts and a different document target. Keep those mappings and hidden files intact. See [storage and recovery](docs/upgrading.md).
 
 ## License
 
 MIT. GBrain under its own upstream license.
 
 ## Local diagnostics
+
+The commands below require a build with `aio`. If absent, use container logs and an authenticated read on your existing installation. Check the [upgrade guide](docs/upgrading.md) for the backup procedure on older builds.
 
 Run these commands in an Unraid terminal. Substitute your container name if you changed it.
 
@@ -99,9 +104,11 @@ The export includes only fixed check names, outcomes and advice. It omits log co
 
 ## Internal credentials
 
-The new CA template enables `AIO_GENERATE_SECRETS=true`. On an empty database the container saves a generated password in `.aio-postgres` under the application home. Back up hidden files along with the database and retain your saved settings. Older templates and Compose installations can keep supplying their existing password. An explicit value takes precedence on first boot. If credentials are missing for a populated database or differ from a generated file, restore the original settings and matching backup before restarting. Never share these files.
+**The published CA form requires `POSTGRES_PASSWORD`.** Only use generation on a fresh install where the released image and installed template both support `AIO_GENERATE_SECRETS=true`. The [source XML](gbrain-aio.xml) offers this option. When enabled with an empty database and no supplied password, the container saves a generated password in `.aio-postgres` under the application home. Back up hidden files along with the database and retain your saved settings. Older templates and Compose installations can keep supplying their existing password. An explicit value takes precedence on first boot. If credentials are missing for a populated database or differ from a generated file, restore the original settings and matching backup before restarting. Never share these files.
 
 ## Backup and recovery
+
+First check whether your image includes `aio backup`. The settings below appear in the newer source template and can be absent from the published listing and existing installations. Use a verified [stopped-container backup](docs/upgrading.md) if your image lacks these commands.
 
 Save the Unraid template and any external secrets separately. In Advanced View, map a private writable host folder to `/backups`, outside every data directory. The PostgreSQL service needs traversal permission on the mount. Each recovery point is a full, unencrypted copy including sensitive state. Restrict access, monitor free space and keep independent off-host copies. Use trusted recovery points only. Checksums detect corruption but cannot authenticate the author.
 
