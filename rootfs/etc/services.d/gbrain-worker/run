@@ -8,7 +8,7 @@ set -euo pipefail
 load_runtime
 wait_postgres
 # Never race native init or run work during writer recovery.
-wait_config
+wait_background
 
 exec gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" \
-  /usr/local/bin/gbrain jobs supervisor --nice 10
+	/usr/local/bin/gbrain jobs supervisor --nice 10

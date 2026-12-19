@@ -1,23 +1,32 @@
 #!/bin/bash
-# gbrain CLI launcher. Sources the runtime env so docker-exec calls see the
-# database URL under the single appdata root first, then the legacy split path.
+# The persistent compatibility file may be from a different image. Use the
+# private copy generated this boot. Never run saved shell code as root.
 # shellcheck shell=bash
-# shellcheck disable=SC1090,SC1091,SC2154
-# S6_KEEP_ENV preserves Docker settings. Recover the layout selected at bootstrap.
-if [[ -z ${AIO_APPDATA-} && -f /data/aio/data/postgres/PG_VERSION ]]; then
-	export AIO_APPDATA=/data/aio
+set -eu
+if [[ ! -f /run/gbrain-aio-schema-ready ]]; then
+	if [[ $# != 1 || ($1 != --version && $1 != --help) ]]; then
+		echo "The database has not passed startup validation. Inspect the container log." >&2
+		exit 69
+	fi
 fi
-if [[ ${EUID} == 0 && -f /run/gbrain-aio-runtime.env ]]; then
+for key in "${!PG@}"; do unset "$key"; done
+if [[ -f /run/gbrain-aio-bootstrap-ready ]]; then
 	set -a
-	. /run/gbrain-aio-runtime.env
+	if [[ ${EUID} == 0 ]]; then
+		# shellcheck disable=SC1091
+		. /run/gbrain-aio-runtime.env
+	else
+		# shellcheck disable=SC1091
+		. /run/gbrain-aio-cli.env
+	fi
 	set +a
-elif [[ -n ${AIO_APPDATA-} && -f "${AIO_APPDATA}/gbrain-home/runtime.env" ]]; then
-	set -a
-	. "${AIO_APPDATA}/gbrain-home/runtime.env"
-	set +a
-elif [[ -f /var/lib/gbrain/runtime.env ]]; then
-	set -a
-	. "/var/lib/gbrain/runtime.env"
-	set +a
+	export HOME="${GBRAIN_HOME}"
+fi
+unset BRAIN_GIT_PUSH_URL BRAIN_GIT_PUSH_TOKEN
+if [[ ! -f /run/gbrain-aio/scheduled || ! -f /run/gbrain-aio/verified ]]; then
+	export GBRAIN_NOTIFIER=0 GBRAIN_SWEEP=0
+fi
+if [[ ${EUID} == 0 ]]; then
+	exec gosu gbrain bun run /opt/gbrain/src/cli.ts "$@"
 fi
 exec bun run /opt/gbrain/src/cli.ts "$@"

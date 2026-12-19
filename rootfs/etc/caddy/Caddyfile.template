@@ -8,6 +8,22 @@
 
 :3132 {
 	tls __CERT_DIR__/cert.pem __CERT_DIR__/key.pem
-	redir /admin /admin/ 308
-	reverse_proxy 127.0.0.1:3131
+	@health {
+		method GET
+		path /health
+	}
+	@approved file {
+		root /run
+		try_files /gbrain-aio-clients-ready
+	}
+	handle @health {
+		reverse_proxy 127.0.0.1:3131
+	}
+	handle @approved {
+		redir /admin /admin/ 308
+		reverse_proxy 127.0.0.1:3131
+	}
+	handle {
+		respond "Review GBrain setup before connecting clients." 503
+	}
 }

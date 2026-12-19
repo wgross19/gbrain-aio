@@ -1,6 +1,6 @@
-# Build from this checkout with the Dockerfile's immutable upstream pins.
-# Keep the original project, bind paths and deployed image digest for rollback.
-# This file is for Compose. Unraid uses the separately released template.
+# This source-build example uses the Dockerfile pins in this checkout.
+# For recovery keep the exact prior image and a matching copy of all data.
+# Review docs/upgrading.md before changing an existing Compose project.
 name: gbrain-aio
 
 services:
@@ -10,76 +10,79 @@ services:
       dockerfile: Dockerfile
     image: ${GBRAIN_AIO_IMAGE:-gbrain-aio:local}
 
-    # --- Restart policy (Unraid: <RestartPolicy>) ----------------------------
     restart: unless-stopped
+    stop_grace_period: 90s
 
-    # --- Environment (Unraid: <Config ... Type="Variable"/>) -----------------
-    # Each key maps to one XML <Config> row. "Target" is the in-container env
-    # var name; "Name" is the human label shown in the Unraid UI.
+    # Preserve original credentials and mounts. See docs/customization-guide.md
+    # for the difference between first installation and runtime settings.
     environment:
-      # Postgres superuser. Keep "gbrain". (Variable)
       POSTGRES_USER: ${POSTGRES_USER:-gbrain}
-      # Keep the original credential. Fresh installations can generate one.
+      # Generation is for an empty database only. Keep the private home copy.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       AIO_GENERATE_SECRETS: ${AIO_GENERATE_SECRETS:-true}
-      # Postgres database name. Keep "gbrain". (Variable)
       POSTGRES_DB: ${POSTGRES_DB:-gbrain}
-      # Postgres binds to loopback INSIDE the container. Do not expose. (Fixed)
+      # PostgreSQL stays inside the container on loopback.
       GBRAIN_DB_HOST: "127.0.0.1" # yamllint disable-line rule:quoted-strings
       GBRAIN_DB_PORT: "5432" # yamllint disable-line rule:quoted-strings
-      # GBrain HTTP listens on loopback inside the container. Caddy fronts it. (Fixed)
-      GBRAIN_HTTP_PORT: "3131" # yamllint disable-line rule:quoted-strings
+      # The host port feeds the generated origin. Internal HTTP stays on
+      # loopback. The launcher fixes its bind address independently.
+      GBRAIN_HTTP_PORT: "${GBRAIN_HOST_PORT:-3132}" # yamllint disable-line rule:quoted-strings
       GBRAIN_HTTP_BIND: "127.0.0.1" # yamllint disable-line rule:quoted-strings
-      # Public HTTPS origin clients use. Empty = derived from LAN Bind. (Variable)
+      # A complete HTTPS origin overrides LAN and Tailscale discovery.
       GBRAIN_PUBLIC_URL: ${GBRAIN_PUBLIC_URL:-}
-      # Admin bootstrap token for first /admin login. Alphanumeric. (Variable, secret)
-      GBRAIN_ADMIN_BOOTSTRAP_TOKEN: ${GBRAIN_ADMIN_BOOTSTRAP_TOKEN:-}
-      # Unraid host LAN IP: the single required network input (cert SAN + origin).
+      # Supply an existing token or a new private random token of 32+ characters.
+      GBRAIN_ADMIN_BOOTSTRAP_TOKEN: ${GBRAIN_ADMIN_BOOTSTRAP_TOKEN:?set a private admin token}
+      # Required IPv4 address used by the LAN port mapping and TLS certificate.
       GBRAIN_LAN_BIND: ${GBRAIN_LAN_BIND}
-      # Single appdata root (container path of the one host mount). Empty = legacy split layout.
-      AIO_APPDATA: ${AIO_APPDATA:-/data/aio}
-      # UID/GID for the brain repo bind mount (Unraid default 99:100). (Variable)
+      # This example maps consolidated storage. Keep legacy split mappings
+      # and their original settings together when working with an older home.
+      AIO_APPDATA: ${AIO_APPDATA-/data/aio}
+      # Ownership for a new empty folder. The service runs as 99:100.
       BRAIN_UID: ${BRAIN_UID:-99}
       BRAIN_GID: ${BRAIN_GID:-100}
-      # The registered source ID is independent of the host folder name.
+      # Use your own Ollama endpoint. Check saved native provider routes
+      # before sending data. Legacy Together redirects need special care.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
-      # Leave the provider blank to skip installing a chat model.
+      # Set both only for a deliberate initial chat and expansion choice.
       CHAT_PROVIDER: ${CHAT_PROVIDER:-}
       CHAT_MODEL: ${CHAT_MODEL:-}
-      # Leave blank for EmbeddingGemma, or set none for keyword-only search.
+      # Blank selects the 768-dimensional Ollama preset on a new installation.
+      # Use none for keyword-only search. Review any existing model separately.
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-}
       SCHEMA_PACK: ${SCHEMA_PACK:-}
-      # Schedules. Empty = baked defaults (1800s / 02:00 / Monday 06:00). (Variable)
+      # Off by default. Review every source, provider, pending job and
+      # native purge policy before enabling the worker and scheduled tasks.
       AIO_BACKGROUND_TASKS: ${AIO_BACKGROUND_TASKS:-}
       AUTOPILOT_INTERVAL: ${AUTOPILOT_INTERVAL:-}
       DREAM_AT: ${DREAM_AT:-}
       DOCTOR_DAY: ${DOCTOR_DAY:-}
       DOCTOR_AT: ${DOCTOR_AT:-}
-      # Tailscale origin policy: auto (default on integration) | off | URL. (Variable)
+      # Blank checks for the local Tailscale socket. Use auto to require
+      # discovery, off for LAN or a complete HTTPS origin for an override.
       TS_PUBLIC_URL: ${TS_PUBLIC_URL:-}
-      # Extra TLS cert SAN entries (manual fallback; tailnet auto-derives). (Variable)
+      # List extra names or IPs for direct HTTPS. Check existing SANs first.
       CERT_EXTRA_DNS: ${CERT_EXTRA_DNS:-}
       CERT_EXTRA_IPS: ${CERT_EXTRA_IPS:-}
-      # Initial non-secret, supported advanced settings.
+      # First-install native settings only. Keep credentials out of both fields.
       GBRAIN_EXTRA_CONFIG: ${GBRAIN_EXTRA_CONFIG:-}
-      # Env-only passthrough (allowlisted keys). (Variable)
+      # Each boot accepts one line of allowlisted, single-value assignments.
       GBRAIN_EXTRA_ENV: ${GBRAIN_EXTRA_ENV:-}
-      # Optional git push after a successful autopilot-cycle. Empty = off. (Variable)
-      BRAIN_GIT_PUSH_URL: ${BRAIN_GIT_PUSH_URL:-}
-      BRAIN_GIT_PUSH_TOKEN: ${BRAIN_GIT_PUSH_TOKEN:-}
-      # Optional weekly doctor remediate cap. Empty = exam only. (Variable)
+      # A numeric value can authorize paid weekly remediation. Blank runs an exam.
       DOCTOR_REMEDIATE_MAX_USD: ${DOCTOR_REMEDIATE_MAX_USD:-}
-      # Optional feature toggles. Empty = off. (Variable)
+      # These enable initial flags. Blank preserves the native settings.
+      # A saved search mode can independently enable a paid parser probe.
       SKILLOPT_ENABLED: ${SKILLOPT_ENABLED:-}
       NIGHTLY_QUALITY_PROBE: ${NIGHTLY_QUALITY_PROBE:-}
       PARSER_PROBE_ENABLED: ${PARSER_PROBE_ENABLED:-}
+      # Separate schedule. Add a private /backups mount and test restore first.
       AIO_BACKUP_ENABLED: ${AIO_BACKUP_ENABLED:-false}
       AIO_BACKUP_DAILY: ${AIO_BACKUP_DAILY:-7}
       AIO_BACKUP_WEEKLY: ${AIO_BACKUP_WEEKLY:-4}
-      # Optional vendor keys, read by the gateway directly from env. (Variable)
+      # Native settings and provider credentials can enable paid requests
+      # even when the initial chat fields are blank. Keep .env private.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -88,42 +91,31 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
 
-    # --- Ports (Unraid: <Config ... Type="Port"/>) ---------------------------
-    # Only 3132 is published. Two rows: loopback-only + LAN bind.
-    #   Row 1: 127.0.0.1:3132 -> 3132  (host-local, optional)
-    #   Row 2: <LAN>:3132 -> 3132      (the one clients actually use)
-    # NEVER add a 5432 row.
+    # Publish only Caddy HTTPS on host loopback and the chosen LAN interface.
     ports:
       - "127.0.0.1:${GBRAIN_HOST_PORT:-3132}:3132"
       - "${GBRAIN_LAN_BIND}:${GBRAIN_HOST_PORT:-3132}:3132"
 
-    # --- Volumes (Unraid: <Config ... Type="Path"/>) --------------------------
-    # Each maps to one XML <Config> row. "Target" is the in-container path;
-    # "HostPath" is the Unraid share path the user picks.
     volumes:
-      # Single appdata root: data/postgres + gbrain-home + caddy live under it. (Path, rw)
       - ${APPDATA_ROOT:-/mnt/user/appdata/Compose/gbrain-aio}:/data/aio
-      # Back up existing documents. Plain folders with files wait for first-import approval.
+      # Back up the share. A new import of a populated Git or plain folder
+      # requires review and acceptance. Preserve the old target on upgrades.
       - ${BRAIN_PATH:?set BRAIN_PATH to your Unraid brain share}:/source/brain
-      # Optionally add a separate private host directory at /backups.
-      # Keep any original read-only /session-logs mapping.
+      # A separate /backups share is optional until scheduling is enabled.
+      # Keep any original /session-logs mapping read-only.
 
-    # --- Healthcheck (Unraid: <HealthCheck>) ---------------------------------
-    # Probes the internal GBrain HTTP health endpoint. 120s start grace for
-    # first-boot Postgres init + migrations.
+    # A healthy HTTPS listener can still be waiting for first import approval.
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3131/health"] # yamllint disable-line rule:quoted-strings
+      test: ["CMD", "/usr/local/bin/gbrain-health"] # yamllint disable-line rule:quoted-strings
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 120s
 
-    # --- Extra hosts (Unraid: <ExtraHosts>) ----------------------------------
-    # Lets the container reach the host's Ollama via host.docker.internal.
+    # This alias can reach an Ollama service listening on the host gateway.
     extra_hosts:
       - "host.docker.internal:host-gateway" # yamllint disable-line rule:quoted-strings
 
-    # --- Security (Unraid: <Privileged>false</Privileged>) ------------------
-    # no-new-privileges:true. Do NOT run privileged. No host Docker socket.
+    # Keep the host Docker socket out of the container.
     security_opt:
       - no-new-privileges:true

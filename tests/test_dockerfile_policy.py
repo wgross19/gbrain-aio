@@ -102,7 +102,10 @@ def test_only_3132_is_published() -> None:
 
 def test_postgres_listens_on_loopback_only() -> None:
     init = _postgres_init()
-    assert "listen_addresses = '127.0.0.1'" in init  # nosec B101
+    service = (REPO_ROOT / "rootfs/etc/services.d/postgres/run").read_text()
+    assert "-c listen_addresses=127.0.0.1 -c port=5432" in service  # nosec B101
+    assert "-c unix_socket_directories=/run/postgresql" in service  # nosec B101
+    assert "postgresql.conf" not in init and "chown -R" not in init  # nosec B101
 
 
 def test_postgres_password_is_required_and_alphanumeric() -> None:
@@ -113,18 +116,22 @@ def test_postgres_password_is_required_and_alphanumeric() -> None:
 
 def test_cert_is_reused_when_present() -> None:
     tls = _caddy_tls()
+    storage = (REPO_ROOT / "rootfs/usr/local/lib/gbrain_storage.py").read_text()
+    assert "gbrain_storage.py tls" in tls  # nosec B101
+    assert "gbrain-aio-initdb" in storage  # nosec B101
     assert (
-        "TLS cert covers all required SAN entries" in tls
-        or "TLS cert already present" in tls
+        "context.load_cert_chain" in storage and "names <= actual" in storage
     )  # nosec B101
-    assert "cert.pem" in tls and "key.pem" in tls  # nosec B101
+    assert "os.link(file, directory / file.name)" in storage  # nosec B101
 
 
 def test_worker_is_supervised_and_waits_for_postgres() -> None:
     worker = _worker()
     assert "gbrain jobs supervisor" in worker  # nosec B101
     assert "wait_postgres" in worker or "pg_isready" in worker  # nosec B101
-    assert "wait_config" in worker  # nosec B101
+    assert worker.index("wait_background") < worker.index(
+        "gbrain jobs supervisor"
+    )  # nosec B101
 
 
 def test_autopilot_service_waits_for_postgres_and_uses_no_worker() -> None:
@@ -170,3 +177,31 @@ def test_dockerfile_runs_gbrain_as_unraid_99_100() -> None:
     # chown targets must use the users group, not a gbrain group.
     assert "gbrain:users" in dockerfile  # nosec B101
     assert "gbrain:gbrain" not in dockerfile  # nosec B101
+
+
+def test_local_overlay_is_independent_of_umask_and_bytecode() -> None:
+    ignored = (REPO_ROOT / ".dockerignore").read_text().splitlines()
+    assert ignored.index("**") < ignored.index("!rootfs/**")  # nosec B101
+    for excluded in ("**/__pycache__/", "**/*.py[cod]"):
+        assert ignored.index("!rootfs/**") < ignored.index(excluded)  # nosec B101
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    for path in (
+        "etc/cont-init.d",
+        "etc/services.d",
+        "etc/caddy",
+        "usr/local/bin",
+        "usr/local/lib",
+    ):
+        assert f"COPY rootfs/{path}/ /{path}/" in dockerfile  # nosec B101
+    assert "chmod 644 /usr/local/lib/gbrain_*.py" in dockerfile  # nosec B101
+    assert "COPY rootfs/ /" not in dockerfile  # nosec B101
+
+
+def test_postgres_stops_cleanly_with_an_open_client() -> None:
+    service = REPO_ROOT / "rootfs/etc/services.d/postgres"
+    assert (service / "down-signal").read_bytes() == b"2\n"  # nosec B101
+    assert "exec gosu postgres env" in (service / "run").read_text()  # nosec B101
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    assert "S6_SERVICES_GRACETIME=60000" in dockerfile  # nosec B101
+    assert "/etc/services.d/postgres/down-signal" in dockerfile  # nosec B101
+    assert "stop_grace_period: 90s" in _compose()  # nosec B101

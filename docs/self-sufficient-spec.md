@@ -1,72 +1,77 @@
 # GBrain first boot and recovery
 
-This describes the source build. Check the [release notes](https://github.com/wgross19/gbrain-aio/releases) and installed template before relying on new behavior. Follow the [upgrade guide](upgrading.md) for an existing brain.
+This guide describes the source tree. Check the [release notes](https://github.com/wgross19/gbrain-aio/releases) for the image you have. **Already have a GBrain database, home or managed source?** Stop before updating and follow the [upgrade guide](upgrading.md). Keep the original storage intact. Save a tested recovery copy and the exact previous image separately.
 
 ## Setup order
 
-1. Bootstrap selects consolidated or split storage, keeps required secrets and TLS material, and writes quoted runtime settings. The parent of `/source/brain` must permit GBrain to store a private reservation. Existing document ownership is preserved. The service uses UID 99 and GID 100.
-2. After PostgreSQL and pgvector respond, [the setup helper](../rootfs/usr/local/lib/gbrain_setup.py) checks for existing state. A database with missing configuration or a home without its original database stops setup. Native CLI calls run under the service account.
-3. A new install records its choices and mount identity in `.gbrain/aio-setup.json`. GBrain initializes using the protected database URL from the environment, the schema pack and [explicit model options](customization-guide.md). The wrapper can resume its own interrupted setup. Restore original choices and mounts if they changed. Do not delete the journal to retry.
-4. On a new empty mount, `--content-root /source/brain --git` creates the native `default`. A populated folder is registered separately as `brain` with `--no-federated`. The wrapper never stages every file or creates an artificial empty commit. Native sync can normalize front matter. For Git use a repository with tracked content. A new plain folder containing files [waits for review](#review-a-plain-folder-before-import) before automatic sync. In a plain folder, deletion of a file can leave a page in the index. Without a document mount a fresh CLI-only instance uses its internal source.
-5. On first setup the wrapper selects the write destination explicitly. It applies the EmbeddingGemma query prefix with its trailing space, the MCP gates and any requested advanced settings. No chat tiers are selected by the wrapper for an embedding URL. Use both chat fields to opt in. On later starts, the saved choices and grants win.
-6. The wrapper checks native writer status. The saved reservation must match the root stamp, database, host and worktree. Only exact matching bytes may be restored. A copied directory still needs native recovery. No automatic claim, transfer, ID change, federation change or model migration occurs.
-7. Setup signals the worker and enabled schedules only after successful verification. HTTP starts independently of the first-index work. The supervised [index service](../rootfs/etc/services.d/gbrain-index/run) waits for HTTP and runs [source-scoped sync](../rootfs/usr/local/lib/gbrain_index.py). A failed sync retains the marker. Graph extraction follows verified sync. The weekly doctor continues independently.
+1. [Bootstrap](../rootfs/etc/cont-init.d/01-bootstrap.sh) checks the consolidated or split layout, service account access, credentials and TLS identity. Give a new installation its own Brain Path at `/source/brain`. Keep the parent `/source` inside the container for GBrain's private reservation. Keep the share separate from appdata, backups, restore space and read-only session logs. Preserve existing ownership. The service runs as UID 99 and GID 100.
+2. The [database check](../rootfs/usr/local/lib/gbrain_schema.py) verifies the local PostgreSQL 17 database and pgvector. Fresh setup needs an empty database and a matching new home. If an existing database or configuration lacks its counterpart, restore the matching storage before proceeding.
+3. The [setup helper](../rootfs/usr/local/lib/gbrain_setup.py) runs native GBrain initialization as the service account. It records the original choices, mount identity and setup phase in `.gbrain/aio-setup.json` in GBrain home. Keep this journal private and intact. Follow the [configuration guide](customization-guide.md) to select embedding, chat and expansion settings before initialization.
+4. A **genuinely empty mount** gets the native `default` source with `--content-root /source/brain --no-git`. GBrain can create its own files. There is no existing library to sync. A **populated plain folder or Git checkout** waits for [review and acceptance](#review-a-plain-folder-before-import) before source registration. A fresh installation without a document mount uses internal storage.
+5. The wrapper records the write destination on fresh setup. Later starts use the existing source binding, grants, visibility, routing and model identity. A mounted path can belong to `my-brain`, `brain`, `default` or a custom ID. The wrapper checks native writer evidence and can restore the matching saved parent reservation. It cannot authorize a copied directory, transfer another writer or decide which of two conflicting sources to use.
+6. [First indexing](../rootfs/usr/local/lib/gbrain_index.py) runs after the internal HTTP service responds. For an approved folder the first sync is source-scoped with `--no-pull --no-extract --no-embed`. Embedding, graph extraction and the initial diagnostic have separate checks. An upgrade alone does not authorize another import or a reindex.
 
 ## Review a plain folder before import
 
-On a **new installation**, back up the entire folder, including hidden files, before mounting it. Prefer a separate working copy of your documents. GBrain registers `brain` and writes ownership metadata during setup. If the folder already contained files and has no Git repository, automatic indexing, the worker and scheduled tasks wait. HTTP is available. Keep other clients disconnected and avoid manual writes during review.
+Use this procedure for a **deliberate new import** of a populated plain folder or standalone Git checkout. If an upgrade unexpectedly asks for review, stop and check the original mounts, database, home and source ownership. A previously registered folder with an unfinished import needs its original setup records.
 
-If this was supposed to be an upgrade, stop and [check the original storage](upgrading.md). Only continue for a deliberate new import with `awaiting_import` in `aio-status.json`. Substitute your container name in these commands.
-
-1. Confirm the path, writer and proposed import counts. A dry run does not show the exact file edits.
-
-   ```bash
-   docker exec gbrain-aio gosu gbrain gbrain sources list --json
-   docker exec gbrain-aio gosu gbrain gbrain sources writer status brain --json
-   docker exec gbrain-aio gosu gbrain gbrain sync --source brain --no-pull --dry-run --no-embed --no-extract --json
-   ```
-
-2. Verify your backup. Native sync can add or rewrite Markdown front matter, including the title and type. An empty Ollama URL does not prevent file changes. Leave the import paused if you need the originals unchanged. To allow the first import and subsequent indexing, run these commands once.
+1. Stop every writer, including editors, Git clients and share synchronization. Before mounting anything, save and verify a separate backup including hidden files, permissions and Git history. Prefer an independent working copy of an unmanaged folder. Check every file you intend to expose to GBrain. Use a standalone repository with committed, tracked content. Linked worktrees, nested writer records, symbolic links, hard-linked files and special files can prevent import. Preserve the originals if a check fails.
+2. Start the container and wait for `awaiting_import` in [the status file](#checking-first-index-progress). The new folder remains unregistered. HTTPS `GET /health` can succeed while the admin, OAuth and MCP routes return `503`. Keep clients disconnected. From a private terminal on the Docker host, substitute your container name and request the inventory.
 
    ```bash
-   docker exec gbrain-aio /usr/local/bin/gbrain-first-boot --accept-plain-import
-   docker restart gbrain-aio
+   docker exec gbrain-aio /usr/local/bin/gbrain-first-boot --review-import
    ```
 
-3. Check the status below, inspect a sample file against your backup and retrieve a known page using a client with the intended grant.
+3. Compare `kind`, `files` and `bytes` with the actual folder. The `sha256` value binds the review to the mount, file contents and metadata, including hidden files and Git data. The counts cover all files, including Git metadata when present. It cannot predict the edits native sync will make. **Acceptance permits source registration, writer metadata and changes to documents, including front matter.** Leaving the Ollama URL blank still allows those changes. Keep the import paused if you need the folder untouched.
+4. Only after accepting that exact inventory, replace `REVIEWED_SHA256` below with the 64 lowercase hexadecimal characters from your review. Restart only if acceptance succeeds.
+
+   ```bash
+   docker exec gbrain-aio /usr/local/bin/gbrain-first-boot --accept-import REVIEWED_SHA256 &&
+     docker restart gbrain-aio
+   ```
+
+5. The restart rechecks the inventory before registering `brain` with `--no-federated` and selecting it for writes. It checks the original documents and committed tree before first sync. If the inventory changed and setup returns to `awaiting_import`, inspect the changes and repeat the review. If registration or sync was interrupted, follow [the recovery checks](#interrupted-setup-or-migration). Keep writers stopped until you have compared sample documents, Git history, visibility and retrieval with your expectations.
+
+The wrapper does not stage or push your changes. A file removed from a plain folder can still have a page in the database. Check both the share and the indexed page before relying on a deletion.
 
 ## Checking first-index progress
 
-Read `.gbrain/aio-status.json` in GBrain home. For consolidated storage this is `gbrain-home/.gbrain/aio-status.json` inside Appdata Root. In the legacy split layout use the GBrain home volume. This is a first-index receipt, not a continuous monitor.
+Read `gbrain-home/.gbrain/aio-status.json` under Appdata Root, or `.gbrain/aio-status.json` in the split GBrain home volume. This receipt describes a setup or index attempt. Check the earliest startup diagnostic too, since a failed boot can leave an older receipt in place.
 
-| State                                            | What to do                                                                                                                                             |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `awaiting_import`                                | Automatic import of a populated plain folder is paused. [Review it first](#review-a-plain-folder-before-import).                                       |
-| `syncing`, `checking_provider`, `embedding`      | Wait for the first pass. Avoid changing the folder or provider during import.                                                                          |
-| `waiting_for_ollama`                             | The model identity is reserved. Install the selected model, set the endpoint and restart. This can send the selected library to that endpoint.         |
-| `keyword_only`                                   | Intentional keyword mode. Verify keyword search. Plan any future model change separately.                                                              |
-| `empty`                                          | Provider probe passed, with no eligible text chunks yet. Add a test note, sync and check it.                                                           |
-| `indexed`                                        | The first pass verified text vector coverage and width on that source. Run a known-document search with the intended credential.                       |
-| `existing_configuration`, `legacy_sync_complete` | Existing configuration was preserved or an older pending sync was processed. Check the saved model and retrieval independently.                        |
-| `index_incomplete`                               | Check source status and the embedding provider. Resolve holds or failed jobs before restarting. A failed attempt cannot clear the pending marker.      |
-| `unregistered_mount`                             | A previous wrapper left only the internal brain registered. Pause clients and inspect the actual page locations. The external mount remains untouched. |
-| `recovery_required`                              | Automatic work is paused. Inspect native writer status and the original reservation before admitting writes.                                           |
+| State | What it means and what to check |
+| --- | --- |
+| `awaiting_import` | [Review the folder](#review-a-plain-folder-before-import) before approving a new import. |
+| `syncing`, `checking_provider`, `embedding` | Leave the mount and provider unchanged during the first pass. |
+| `waiting_for_ollama` | The selected Ollama model has no effective endpoint. Install the matching model, verify the private endpoint, set `OLLAMA_BASE_URL` and restart. A confirmed sync need not run again. |
+| `manual_embeddings` | Automatic vector work was skipped. Verify the provider, credentials, cost and intended scope before any manual embedding. User requests and enabled jobs can still use providers. |
+| `keyword_only` | Intentional keyword mode. Check keyword retrieval. |
+| `empty` | The provider probe succeeded with no eligible text yet. Check a disposable note once it has been indexed. |
+| `indexed` | The first pass checked eligible text vector coverage and width on the selected source. Verify semantic retrieval independently. |
+| `internal_configuration`, `existing_configuration` | Setup used internal storage or retained a saved configuration. Check the actual path, source, model and retrieval. |
+| `index_incomplete` | Inspect the source, sync receipt and provider. A failed connection or wrong vector width requires investigation. An earlier initialization failure can also stop startup before indexing. |
+| `unregistered_mount` | Existing internal sources can remain accessible within their grants. The external folder stays unclaimed. A verified legacy internal server can show `graph_pending` set to `true`. Indexing, automatic maintenance and scheduled backup rotation stay paused. |
+| `legacy_import_pending` | Old sync or graph work needs review. Keep clients stopped. Client routes and automatic work are held. |
+| `recovery_required` | Writer verification failed. Stop client writes and preserve the original reservation and storage for recovery. |
 
-If setup itself stops, read the earliest startup diagnostic and compare the mounted home, document path and database against your backup. An earlier receipt may still be present. HTTPS health alone cannot verify the selected writer or retrieval. Use these checks from a private terminal. Substitute the actual container and ID.
+For local semantic search, the fresh preset uses `ollama:embeddinggemma` at 768 dimensions with its native query prefix. Verify the server runs the model locally before sending text. Use `EMBEDDING_MODEL=none` at first setup for keyword-only operation. A different embedding model requires a separate migration even at the same width. Leave both chat fields blank to skip the initial chat and expansion choice.
+
+`AIO_BACKGROUND_TASKS` defaults to `false`. This switch controls the worker and schedules. Initial setup, accepted import work, the first diagnostic, user requests and native post-commit effects have their own triggers. After the first diagnostic, read `.gbrain/last-doctor.json` for any failed checks. Review all provider routes before enabling background work. Scheduled backups have a separate switch and readiness checks. Keep an independent recovery copy during any hold.
+
+After successful startup, inspect the source and writer from a private terminal. Substitute your container name and the actual source ID in the second command.
 
 ```bash
 docker exec gbrain-aio gosu gbrain gbrain sources list --json
 docker exec gbrain-aio gosu gbrain gbrain sources writer status default --json
-docker exec gbrain-aio gosu gbrain gbrain providers test --touchpoint embedding
 ```
 
-The provider check sends synthetic text to the configured model and can incur charges. Skip it for keyword-only installations. Put a disposable note with a unique fact through a client scoped to that source. Confirm the file landed on the intended share. Retrieve it after restart by meaning and by its exact slug. Check that a different, unauthorized source remains inaccessible.
+Use a scoped MCP client over trusted HTTPS to create, retrieve and edit a disposable note. Check where the file landed. Retrieve the edit by slug and, with verified embeddings, by meaning. Confirm an unauthorized source remains inaccessible. Repeat after restart and container recreation with the same mounts.
+
+## Interrupted setup or migration
+
+- Stop clients and automatic updates. Preserve the diagnostics, setup journal, original mounts, credentials and hidden writer files. Only resume a known safe phase with the same choices and storage. Uncertain native initialization, registration or a sync marked `running` needs investigation before retry. Never clear markers, force a writer transfer or run a global sync to bypass a hold.
+- The wrapper checks for unresolved native work before a forward schema change or when the runtime and schema lack a matching `.gbrain/aio-runtime.json` receipt. It limits forward schema migration to recognized starting schemas and records `.gbrain/aio-migration.json` before native `init --migrate-only --json`. It checks the resulting schema, saved settings and data signatures before removing the marker. A schema number alone cannot establish a supported upgrade.
+- If the marker remains or the upgrade failed, preserve that copy. Follow the [recovery procedure](upgrading.md) on **separate empty storage** with the verified pre-upgrade snapshot and matching previous image. Include the database, GBrain home, real document share, TLS material, settings and credentials. Starting an older image on a migrated database cannot undo the migration.
 
 ## Release verification
 
-Run the [test suite](../tests/README.md) and repeat the following on native Linux AMD64 and ARM64 against the exact image.
-
-- Use a truly empty XML mount. Test immediate and delayed Ollama, unreachable and wrong-width providers, deliberate keyword-only operation and a non-preset width. Verify the actual vector, prefix and retrieval. Repeat with a second source before the first write.
-- Adopt a populated tracked repository and a plain folder. Confirm Git history, document bodies and visibility. Check interrupted initialization, registration, settings and sync. Do not infer completion from a config file or job ID.
-- Recreate with the same mounts and test historical source IDs, a private source, non-default client grants, missing or conflicting reservations, and copied storage. Verify authenticated MCP reads and writes over HTTPS, access denial outside the grant and a durable second write.
-- Repeat real previous-image upgrades and isolated rollback using the matching snapshots. Keep the old container and recovery materials until all checks pass. Follow the [release checklist](release-checklist.md) before publication.
+Run the [tests](../tests/README.md) and the [release checklist](release-checklist.md) on the exact candidate for every publishing platform. Rehearse fresh setup, existing-source upgrades, access checks and independent cold restoration. Record unsupported paths and the user action required before an update.

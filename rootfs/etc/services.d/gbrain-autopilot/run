@@ -11,11 +11,13 @@ wait_scheduled
 
 PATH_BRAIN="$(source_path)"
 INTERVAL="${AUTOPILOT_INTERVAL:-1800}"
-
-if [ -n "${BRAIN_GIT_PUSH_URL:-}" ]; then
-  /usr/local/bin/gbrain-push-after-cycle &
+# Native parseInt accepts partial values. The adaptive delay can double
+# this interval and Bun shortens overflowing signed 32-bit timers to 1ms.
+if ! [[ ${INTERVAL} =~ ^0*([1-9][0-9]{0,6})$ ]] || [ "${BASH_REMATCH[1]}" -gt 1073741 ]; then
+	log "Autopilot paused. Set AUTOPILOT_INTERVAL to 1 through 1073741 whole seconds."
+	exec sleep infinity
 fi
 
 log "starting gbrain autopilot --repo ${PATH_BRAIN} --interval ${INTERVAL} --no-worker"
 exec gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" \
-  /usr/local/bin/gbrain autopilot --repo "${PATH_BRAIN}" --interval "${INTERVAL}" --no-worker
+	/usr/local/bin/gbrain autopilot --repo "${PATH_BRAIN}" --interval "${INTERVAL}" --no-worker

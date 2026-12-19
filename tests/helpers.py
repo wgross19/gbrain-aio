@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shlex
 import shutil
-import socket
 import subprocess  # nosec B404 - test helpers shell out only to local tooling
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from tests.conftest import REPO_ROOT
@@ -29,6 +29,7 @@ def run_command(
     *,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
+    input_text: str | None = None,
     check: bool = True,
     capture_output: bool = True,
 ) -> subprocess.CompletedProcess[str]:
@@ -36,6 +37,7 @@ def run_command(
         command,
         cwd=cwd or REPO_ROOT,
         env=env,
+        input=input_text,
         check=check,
         text=True,
         capture_output=capture_output,
@@ -62,13 +64,6 @@ def ensure_pytest_image(image_tag: str) -> None:
             )
         return
     run_command(["docker", "build", "--platform", "linux/amd64", "-t", image_tag, "."])
-
-
-def reserve_host_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        sock.listen(1)
-        return sock.getsockname()[1]
 
 
 def create_docker_volume(prefix: str) -> str:
@@ -125,9 +120,9 @@ def base_env() -> dict[str, str]:
     """
     return {
         "POSTGRES_USER": "gbrain",
-        "POSTGRES_PASSWORD": "testpass123",  # nosec B105 - test fixture
+        "POSTGRES_PASSWORD": secrets.token_hex(24),
         "POSTGRES_DB": "gbrain",
-        "GBRAIN_ADMIN_BOOTSTRAP_TOKEN": "testbootstrap123456789012345678901234",  # nosec B105 - test fixture
+        "GBRAIN_ADMIN_BOOTSTRAP_TOKEN": secrets.token_urlsafe(32),
         "GBRAIN_LAN_BIND": "127.0.0.1",
         "GBRAIN_PUBLIC_URL": "https://127.0.0.1:3132",
         "BRAIN_UID": "99",
@@ -154,7 +149,8 @@ class DockerRuntime:
         return result.stdout + result.stderr
 
     def remove(self, name: str) -> None:
-        run_command(["docker", "rm", "-f", name], check=False)
+        run_command(["docker", "stop", "--time", "90", name], check=False)
+        run_command(["docker", "rm", "-fv", name], check=False)
 
     @contextmanager
     def container(
@@ -163,14 +159,24 @@ class DockerRuntime:
         env_overrides: dict[str, str] | None = None,
         recovery: bool = False,
         brain_mount: str | None = None,
+        test_https_binding: bool = False,
     ) -> Iterator["ContainerHandle"]:
         suffix = uuid.uuid4().hex[:10]
         name = f"gbrain-aio-pytest-{suffix}"
-        http_port = reserve_host_port()
-        data_volume = create_docker_volume(f"{name}-data")
-        home_volume = create_docker_volume(f"{name}-home")
-        caddy_volume = create_docker_volume(f"{name}-caddy")
-        try:
+        network = "none"
+        with ExitStack() as stack:
+            data_volume = stack.enter_context(docker_volume(f"{name}-data"))
+            home_volume = stack.enter_context(docker_volume(f"{name}-home"))
+            caddy_volume = stack.enter_context(docker_volume(f"{name}-caddy"))
+            if test_https_binding:
+                private_network = f"{name}-internal"
+                run_command(
+                    ["docker", "network", "create", "--internal", private_network]
+                )
+                network = private_network
+                stack.callback(
+                    run_command, ["docker", "network", "rm", network], check=False
+                )
             command = [
                 "docker",
                 "run",
@@ -179,8 +185,8 @@ class DockerRuntime:
                 "linux/amd64",
                 "--name",
                 name,
-                "-p",
-                f"{http_port}:{PUBLISHED_PORT}",
+                "--network",
+                network,
                 "-v",
                 f"{data_volume}:/data/postgres",
                 "-v",
@@ -188,33 +194,33 @@ class DockerRuntime:
                 "-v",
                 f"{caddy_volume}:/config/caddy",
             ]
+            if test_https_binding:
+                command.extend(["-p", f"127.0.0.1::{PUBLISHED_PORT}"])
             if brain_mount:
                 command.extend(["-v", f"{brain_mount}:/source/brain"])
             env = dict(base_env())
             if env_overrides:
                 env.update(env_overrides)
-            for key, value in env.items():
-                command.extend(["-e", f"{key}={value}"])
+            for key in env:
+                command.extend(["-e", key])
             if recovery:
-                command.extend(["--tmpfs", "/backups", "--tmpfs", "/restore"])
+                # Never accumulate database-sized copies in RAM-backed tmpfs.
+                for role in ("backups", "restore"):
+                    volume = stack.enter_context(docker_volume(f"{name}-{role}"))
+                    command.extend(["-v", f"{volume}:/{role}"])
             command.append(self.image_tag)
-            run_command(command)
+            # Keep credentials out of argv and failing subprocess diagnostics.
+            run_command(command, env={**os.environ, **env})
+            stack.callback(self.remove, name)
             handle = ContainerHandle(
                 runtime=self,
                 name=name,
-                http_port=http_port,
+                network=network,
                 data_volume=data_volume,
                 home_volume=home_volume,
                 caddy_volume=caddy_volume,
             )
-            try:
-                yield handle
-            finally:
-                self.remove(name)
-        finally:
-            remove_docker_volume(data_volume)
-            remove_docker_volume(home_volume)
-            remove_docker_volume(caddy_volume)
+            yield handle
 
 
 class ContainerHandle:
@@ -223,14 +229,14 @@ class ContainerHandle:
         *,
         runtime: DockerRuntime,
         name: str,
-        http_port: int,
+        network: str,
         data_volume: str,
         home_volume: str,
         caddy_volume: str,
     ) -> None:
         self.runtime = runtime
         self.name = name
-        self.http_port = http_port
+        self.network = network
         self.data_volume = data_volume
         self.home_volume = home_volume
         self.caddy_volume = caddy_volume
@@ -244,7 +250,7 @@ class ContainerHandle:
         return docker_exec(self.name, command, check=check)
 
     def restart(self) -> None:
-        run_command(["docker", "restart", self.name])
+        run_command(["docker", "restart", "--time", "90", self.name])
 
     def is_running(self) -> bool:
         return self.runtime.inspect_state(self.name, "State.Status") == "running"
@@ -270,36 +276,25 @@ class ContainerHandle:
         deadline = time.time() + timeout
         while time.time() < deadline:
             if not self.is_running():
-                raise AssertionError(
-                    f"{self.name} stopped before internal health. Logs:\n{self.logs()}"
-                )
+                raise AssertionError(f"{self.name} stopped before internal health.")
             result = self.exec("curl -fsS http://127.0.0.1:3131/health", check=False)
             if result.returncode == 0:
                 return
             time.sleep(2)
-        raise AssertionError(
-            f"{self.name} did not reach internal health. Logs:\n{self.logs()}"
-        )
+        raise AssertionError(f"{self.name} did not reach internal health.")
 
     def wait_for_https(self, *, timeout: int | None = None) -> None:
-        """Wait for the published HTTPS endpoint (Caddy on 3132).
-
-        Caddy serves HTTPS on 3132 INSIDE the container. The published host
-        port is on the Unraid host's docker bridge, which the test runner
-        (Hermes) cannot reach via its own loopback. So probe Caddy inside the
-        container with `docker exec`.
-        """
+        """Wait for Caddy inside the container. A separate test uses a peer."""
         timeout = timeout or HEALTH_TIMEOUT
         deadline = time.time() + timeout
         while time.time() < deadline:
             if not self.is_running():
-                raise AssertionError(
-                    f"{self.name} stopped before HTTPS healthy. Logs:\n{self.logs()}"
-                )
-            result = self.exec("curl -kfsS https://127.0.0.1:3132/health", check=False)
+                raise AssertionError(f"{self.name} stopped before HTTPS healthy.")
+            result = self.exec(
+                "curl --cacert /config/caddy/certs/ca.pem -fsS https://127.0.0.1:3132/health",
+                check=False,
+            )
             if result.returncode == 0:
                 return
             time.sleep(2)
-        raise AssertionError(
-            f"{self.name} did not become HTTPS healthy. Logs:\n{self.logs()}"
-        )
+        raise AssertionError(f"{self.name} did not become HTTPS healthy.")

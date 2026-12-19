@@ -8,7 +8,10 @@ set -euo pipefail
 load_runtime
 # A transient failure never consumes a marker. Retry on a service restart.
 wait_config
-until curl -fsS http://127.0.0.1:3131/health >/dev/null 2>&1; do sleep 2; done
+if ! timeout 180 bash -c 'until /usr/local/bin/gbrain-health >/dev/null 2>&1; do sleep 2; done'; then
+	log "HTTPS unavailable. First index remains pending until restart."
+	exec sleep infinity
+fi
 if ! /usr/local/bin/gbrain-first-sync-post; then
 	log "First index incomplete. Check aio-status.json, correct the issue and restart the container."
 fi

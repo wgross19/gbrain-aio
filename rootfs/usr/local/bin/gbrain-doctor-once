@@ -9,31 +9,42 @@ set -euo pipefail
 load_runtime
 
 OUT="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain/last-doctor.json
-install -d -m 0755 "${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain
+# Drop privileges before opening anything in the persistent home. GBrain
+# can return a failure verdict and still produce a useful JSON report.
+gbrain_as /bin/bash -euo pipefail -s -- "${OUT}" <<'RECEIPT'
+umask 077
+tmp="$(mktemp "${1}.XXXXXXXX")"
+trap 'rm -f -- "${tmp}"' EXIT
+gbrain doctor --json </dev/null >"${tmp}" || true
+python3 -I - "${tmp}" "$1" <<'PY'
+import json
+import os
+import sys
 
-set +e
-gbrain_as gbrain doctor --json >"${OUT}.tmp"
-set -e
-if [ -s "${OUT}.tmp" ]; then
-  mv "${OUT}.tmp" "${OUT}"
-  chown gbrain:users "${OUT}" || true
-  chmod 600 "${OUT}" || true
-else
-  rm -f "${OUT}.tmp"
+with open(sys.argv[1], "rb") as source:
+    report = json.load(source)
+if not isinstance(report, dict) or not isinstance(report.get("checks"), list):
+    sys.exit("Invalid GBrain doctor receipt.")
+os.replace(sys.argv[1], sys.argv[2])
+PY
+RECEIPT
+
+if [[ ${1-} == --exam-only ]]; then
+	exit 0
 fi
 
 CAP="${DOCTOR_REMEDIATE_MAX_USD:-}"
 if [ -z "${CAP}" ]; then
-  log "doctor exam only (no remediate cap)"
-  exit 0
+	log "doctor exam only (no remediate cap)"
+	exit 0
 fi
 case "${CAP}" in
-  ''|*[!0-9.]*|.|*.*.*)
-    log "DOCTOR_REMEDIATE_MAX_USD is not a number; exam only"
-    exit 0
-    ;;
+'' | *[!0-9.]* | . | *.*.*)
+	log "DOCTOR_REMEDIATE_MAX_USD is not a number; exam only"
+	exit 0
+	;;
 esac
 
 log "doctor remediate --max-usd ${CAP}"
-gbrain_as gbrain doctor --remediate --max-usd "${CAP}" || log "warn: doctor remediate failed"
+gbrain_as gbrain doctor --remediate --max-usd "${CAP}" >/dev/null 2>&1 || log "warn: doctor remediate failed"
 exit 0

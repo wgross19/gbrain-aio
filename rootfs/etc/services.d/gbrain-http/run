@@ -12,45 +12,71 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 . /usr/local/lib/gbrain-aio-lib.sh
 load_runtime
 
-for _ in $(seq 1 60); do
-  if pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
-  log "postgres did not become ready"
-  exit 1
+rm -f -- /run/gbrain-aio-{clients-ready,schema-ready}
+rm -f -- /run/gbrain-aio/{ready,scheduled,verified,backup-writer.json,source,path,awaiting-import}
+wait_postgres
+export GBRAIN_NOTIFIER=0 GBRAIN_SWEEP=0
+if [[ -f /run/gbrain-aio-initdb && ! -f /run/gbrain-aio-created ]]; then
+	# Only the initdb invocation in this boot can authorize role creation.
+	# Pass all values as quoted psql variables. Never change an existing role.
+	export POSTGRES_USER="${POSTGRES_USER:-gbrain}"
+	export POSTGRES_DB="${POSTGRES_DB:-gbrain}"
+	if ! gosu postgres /usr/lib/postgresql/17/bin/psql -Xqw -h /run/postgresql -p 5432 -U postgres -v ON_ERROR_STOP=1 -d postgres <<'SQL'; then
+SET log_min_error_statement = panic;
+SET log_statement = none;
+\getenv role POSTGRES_USER
+\getenv db POSTGRES_DB
+\getenv secret POSTGRES_PASSWORD
+CREATE ROLE :"role" LOGIN SUPERUSER BYPASSRLS PASSWORD :'secret';
+CREATE DATABASE :"db" OWNER :"role";
+\connect :db
+CREATE EXTENSION vector;
+SQL
+		log "Interrupted database creation. Verify storage before retrying."
+		exec sleep infinity
+	fi
+	: >/run/gbrain-aio-created
 fi
 
-PGUSER_NAME="${POSTGRES_USER:-gbrain}"
-PGDB_NAME="${POSTGRES_DB:-gbrain}"
-export PGPASSWORD="${POSTGRES_PASSWORD:-}"
-
-gosu postgres psql -v ON_ERROR_STOP=1 -d postgres <<SQL
-DO \$\$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${PGUSER_NAME}') THEN
-    CREATE ROLE ${PGUSER_NAME} LOGIN PASSWORD '${POSTGRES_PASSWORD}';
-  ELSE
-    ALTER ROLE ${PGUSER_NAME} LOGIN PASSWORD '${POSTGRES_PASSWORD}';
-  END IF;
-END
-\$\$;
-ALTER ROLE ${PGUSER_NAME} WITH SUPERUSER BYPASSRLS;
-SELECT 'CREATE DATABASE ${PGDB_NAME} OWNER ${PGUSER_NAME}'
-WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${PGDB_NAME}')\gexec
-SQL
-
-gosu postgres psql -v ON_ERROR_STOP=1 -d "${PGDB_NAME}" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-
-# Never start the HTTP process against an unfinished database.
-# Indexing starts in its own supervised service after HTTP is available.
-/usr/local/bin/gbrain-first-boot
+# Stay stopped after a failed database check or migration. In particular,
+# do not let supervisor retries loop on a partially applied migration.
+if ! gbrain_as python3 -Es /usr/local/lib/gbrain_schema.py; then
+	log "Database validation failed. Verify the original credentials and matching backup."
+	exec sleep infinity
+fi
+if [[ -f /run/gbrain-aio-initdb && ! -f /run/gbrain-aio-validated ]]; then
+	# Keep the original compatibility file byte-for-byte on upgrades.
+	# This boot's effective settings live only under /run.
+	# shellcheck disable=SC2016 # Expanded only inside the unprivileged shell.
+	gosu gbrain bash -eu -c '
+		umask 077
+		tmp="$(mktemp "$GBRAIN_HOME/.runtime.XXXXXXXX")"
+		cat >"$tmp"
+		ln -T "$tmp" "$GBRAIN_HOME/runtime.env"
+		rm -f -- "$tmp"
+	' </run/gbrain-aio-runtime.env
+	: >/run/gbrain-aio-validated
+fi
+: >/run/gbrain-aio-schema-ready
+if ! /usr/local/bin/gbrain-first-boot; then
+	log "GBrain setup stopped. Review the previous error before restarting."
+	exec sleep infinity
+fi
+if ! gbrain_as python3 -Es /usr/local/lib/gbrain_schema.py --record; then
+	log "Cannot verify the active runtime. Check the GBrain home and database."
+	exec sleep infinity
+fi
+# HTTP's all-source sweep and commit watcher are separate from the
+# opt-in schedules. Native persistence still consumes post-commit effects.
+export GBRAIN_SERVE_FAIL_FAST=1
+if [[ ! -e /run/gbrain-aio/awaiting-import ]]; then
+	: >/run/gbrain-aio-clients-ready
+fi
 
 log "starting gbrain serve on 127.0.0.1:3131"
 exec gosu gbrain /usr/local/bin/gbrain serve --http \
-  --bind 127.0.0.1 \
-  --port 3131 \
-  --public-url "${GBRAIN_PUBLIC_URL:-https://127.0.0.1:3132}" \
-  --surface full
+	--bind 127.0.0.1 \
+	--port 3131 \
+	--public-url "${GBRAIN_PUBLIC_URL:-https://127.0.0.1:3132}" \
+	--suppress-bootstrap-token \
+	--surface full

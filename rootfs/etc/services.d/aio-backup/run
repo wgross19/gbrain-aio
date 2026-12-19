@@ -1,9 +1,18 @@
 #!/command/with-contenv bash
 # shellcheck shell=bash
 set -eu
+unset BRAIN_GIT_PUSH_URL BRAIN_GIT_PUSH_TOKEN
 if [[ ${AIO_BACKUP_ENABLED:-false} != true ]]; then
 	exec sleep infinity
 fi
+# Do not displace good scheduled recovery points with a pending import,
+# a copied library awaiting writer recovery or an unverified first index.
+# An operator can still request a separate manual backup for investigation.
+until [[ -f /run/gbrain-aio-clients-ready && -f /run/gbrain-aio/verified &&
+	! -L /run/gbrain-aio/verified && ! -e /run/gbrain-aio/awaiting-import &&
+	! -L /run/gbrain-aio/awaiting-import ]]; do
+	sleep 5
+done
 export AIO_BACKUP_DAILY="${AIO_BACKUP_DAILY:-7}"
 export AIO_BACKUP_WEEKLY="${AIO_BACKUP_WEEKLY:-4}"
 # A bad mount or a busy database should never cause a rapid restart loop.

@@ -18,7 +18,7 @@ MARKER="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain/need-graph-backfill
 DONE="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain/graph-backfill.done
 
 if [ ! -f "${MARKER}" ]; then
-  exit 0
+	exit 0
 fi
 
 log "extract links --source db --source-id ${NAME}"
@@ -26,7 +26,7 @@ gbrain_as gbrain extract links --source db --source-id "${NAME}"
 log "extract timeline --source db --source-id ${NAME}"
 gbrain_as gbrain extract timeline --source db --source-id "${NAME}"
 
-rm -f "${MARKER}"
-touch "${DONE}"
-chown gbrain:users "${DONE}" || true
+[[ ! -L ${DONE} && ! -d ${DONE} ]] || exit 1
+gbrain_as install -m 0600 /dev/null "${DONE}"
+gbrain_as rm -f -- "${MARKER}"
 log "graph backfill complete"

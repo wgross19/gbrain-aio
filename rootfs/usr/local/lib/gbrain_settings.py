@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -39,6 +40,52 @@ def ollama_url(raw):
     return base if base.endswith("/v1") else base + "/v1"
 
 
+def automatic_embedding(model, url, env):
+    """Limit automatic first-run requests. DNS names are not proof of locality."""
+    if (
+        not model.startswith("ollama:")
+        or not url
+        or env.get("OLLAMA_API_KEY")
+        # Older native CLIs can sweep images even with --no-images.
+        # Treat an explicitly configured image provider as a manual route.
+        or env.get("GBRAIN_EMBEDDING_MULTIMODAL") == "true"
+        or env.get("GBRAIN_EMBEDDING_IMAGE_OCR") == "true"
+        or re.search(r"(?:^|[.:_/-])cloud(?:$|[.:_/-])", model.lower())
+        # A native environment file can select different credentials. Do not
+        # parse or export them here. Leave that case to the native CLI.
+        or (
+            env.get("GBRAIN_HOME")
+            and os.path.lexists(Path(env["GBRAIN_HOME"]) / ".gbrain/.env")
+        )
+    ):
+        return False
+    try:
+        host = urlsplit(ollama_url(url)).hostname
+    except SetupError:
+        return False
+    if not host:
+        return False
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return bool(
+            re.fullmatch(r"[a-z][a-z0-9-]*", host)
+            or host.endswith((".local", ".lan", ".internal", ".home.arpa"))
+        )
+    return address.is_loopback or any(
+        address in ip_network(cidr)
+        for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+    )
+
+
+def check_together_redirect(env):
+    if env.get("TOGETHER_API_KEY") not in (None, "", "ollama"):
+        raise SetupError(
+            "Do not forward a Together credential to Ollama. "
+            "Choose CHAT_PROVIDER=ollama or remove TOGETHER_API_KEY."
+        )
+
+
 def runtime_endpoint(config, env):
     """A saved Together-to-Ollama redirect may still need its dummy gateway key."""
     url = ollama_url(env.get("OLLAMA_BASE_URL", ""))
@@ -51,6 +98,8 @@ def runtime_endpoint(config, env):
         )
     )
     enabling = not config and env.get("CHAT_PROVIDER", "").lower() == "together" and url
+    if enabling:
+        check_together_redirect(env)
     return url, bool(legacy or enabling)
 
 
@@ -66,11 +115,9 @@ def fresh_options(env):
     dims = env.get("EMBEDDING_DIMENSIONS") or ""
     pack = setting(env.get("SCHEMA_PACK") or "gbrain-everything", "SCHEMA_PACK")
     args = ["init", "--non-interactive", "--schema-pack", pack]
-    flags = {
-        "mcp.publish_skills": "true",
-        "mcp.publish_advisor": "true",
-        "mcp.skills_dir": SKILLS,
-    }
+    # Native init owns the publication defaults. Point the catalog at the
+    # bundled skills without enabling additional remote diagnostics.
+    flags = {"mcp.skills_dir": SKILLS}
     if model == PRESET and dims and dims != "768":
         raise SetupError(
             "EmbeddingGemma expects 768 dimensions. Check EMBEDDING_DIMENSIONS."
@@ -90,12 +137,14 @@ def fresh_options(env):
             if not re.fullmatch(r"[1-9][0-9]{0,4}", dims) or int(dims) > 16000:
                 raise SetupError("Invalid EMBEDDING_DIMENSIONS.")
             args += ["--embedding-dimensions", dims]
-        if model.startswith("ollama:") and not env.get("OLLAMA_BASE_URL"):
+        if not automatic_embedding(model, env.get("OLLAMA_BASE_URL"), env):
             args.append("--skip-embed-check")
 
     # Older saved XMLs supplied a cloud model even when chat was never selected.
     provider = env.get("CHAT_PROVIDER", "").lower()
     if provider:
+        if provider == "together":
+            check_together_redirect(env)
         name = setting(env.get("CHAT_MODEL", ""), "CHAT_MODEL")
         if provider in ("ollama", "together") and not env.get("OLLAMA_BASE_URL"):
             raise SetupError("Set OLLAMA_BASE_URL for Ollama or legacy Together chat.")
@@ -144,6 +193,7 @@ def first_install_file(cfg, env):
         result.pop("chat_model", None)
         result.pop("expansion_model", None)
     elif provider == "together":
+        check_together_redirect(env)
         result["provider_base_urls"] = {
             **cfg.get("provider_base_urls", {}),
             "together": ollama_url(env["OLLAMA_BASE_URL"]),
@@ -154,8 +204,20 @@ def first_install_file(cfg, env):
 if __name__ == "__main__":
     path = Path(sys.argv[1]) / ".gbrain/config.json"
     try:
-        config = json.loads(path.read_bytes()) if path.is_file() else {}
+        if os.path.lexists(path):
+            if path.is_symlink() or not path.is_file():
+                raise SetupError("Expected the original native config.json file.")
+            config = json.loads(path.read_bytes())
+            if not isinstance(config, dict) or not config:
+                raise SetupError("Check the existing native config.json file.")
+        else:
+            # This preflight precedes credentials and PostgreSQL creation.
+            # A saved brain, however, owns its settings over template defaults.
+            fresh_options(os.environ)
+            config = {}
         url, legacy = runtime_endpoint(config, os.environ)
         print(int(legacy), url, sep=":")
-    except (OSError, ValueError, TypeError, AttributeError, SetupError):
+    except SetupError as exc:
+        sys.exit(str(exc))
+    except (OSError, ValueError, TypeError, AttributeError):
         sys.exit("Check the existing configuration and OLLAMA_BASE_URL.")

@@ -12,8 +12,9 @@ set -euo pipefail
 # shellcheck disable=SC1091
 . /usr/local/lib/gbrain-aio-lib.sh
 load_runtime
+[[ -f /run/gbrain-aio-tls-ready ]] || exit 1
 CERT_DIR="${CERT_DIR:-/config/caddy/certs}"
 
 sed -e "s|__CERT_DIR__|${CERT_DIR}|g" /etc/caddy/Caddyfile.template >/etc/caddy/Caddyfile
 
-exec /usr/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+exec env -i PATH="/usr/bin:/bin" HOME=/root /usr/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

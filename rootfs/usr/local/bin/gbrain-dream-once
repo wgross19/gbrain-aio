@@ -8,25 +8,26 @@ set -euo pipefail
 
 load_runtime
 PATH_BRAIN="$(source_path)"
+NAME="$(source_name)"
 
 locked() {
-  grep -Eq 'cycle_already_running|already running\. \(locked\)' <<<"${1:-}"
+	grep -Eq 'cycle_already_running|already running\. \(locked\)' <<<"${1:-}"
 }
 
 tries=0
 while [ "${tries}" -lt 60 ]; do
-  set +e
-  out="$(gbrain_as gbrain dream --dir "${PATH_BRAIN}" --source "$(source_name)" 2>&1)"
-  rc=$?
-  set -e
-  printf '%s\n' "${out}"
-  if locked "${out}"; then
-    tries=$((tries + 1))
-    log "dream waiting on cycle lock (${tries})"
-    sleep 30
-    continue
-  fi
-  exit "${rc}"
+	set +e
+	out="$(gbrain_as gbrain dream --dir "${PATH_BRAIN}" --source "${NAME}" 2>&1)"
+	rc=$?
+	set -e
+	# Inspect the lock result locally. Native output can contain private text.
+	if locked "${out}"; then
+		tries=$((tries + 1))
+		log "dream waiting on cycle lock (${tries})"
+		sleep 30
+		continue
+	fi
+	exit "${rc}"
 done
 log "dream gave up waiting on cycle lock"
 exit 1

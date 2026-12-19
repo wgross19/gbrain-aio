@@ -46,7 +46,7 @@ def _rootfs_blob() -> str:
         _read("rootfs/usr/local/lib/gbrain_index.py"),
         _read("rootfs/usr/local/bin/gbrain-dream-once"),
         _read("rootfs/usr/local/bin/gbrain-doctor-once"),
-        _read("rootfs/usr/local/bin/gbrain-push-after-cycle"),
+        _read("rootfs/usr/local/bin/gbrain-first-sync-post"),
         _read("rootfs/usr/local/lib/gbrain_settings.py"),
         _read("rootfs/usr/local/lib/gbrain_setup.py"),
         _read("rootfs/usr/local/lib/gbrain-aio-lib.sh"),
@@ -82,20 +82,44 @@ def test_native_setup_before_services() -> None:
 def test_index_service_waits_for_readiness_and_health() -> None:
     service = _read("rootfs/etc/services.d/gbrain-index/run")
     assert service.index("wait_config") < service.index(
-        "127.0.0.1:3131/health"
+        "/usr/local/bin/gbrain-health"
     )  # nosec B101
-    assert service.index("127.0.0.1:3131/health") < service.index(
+    assert service.index("/usr/local/bin/gbrain-health") < service.index(
         "gbrain-first-sync-post"
     )  # nosec B101
-    assert 'gbrain dream --dir "${PATH_BRAIN}" --source "$(source_name)"' in _read(
-        "rootfs/usr/local/bin/gbrain-dream-once"
+    for probe in (service, _read("rootfs/usr/local/bin/gbrain-first-doctor")):
+        assert (
+            "timeout 180 bash -c 'until /usr/local/bin/gbrain-health" in probe
+        )  # nosec B101
+        assert "curl -" not in probe  # nosec B101
+    dream = _read("rootfs/usr/local/bin/gbrain-dream-once")
+    assert dream.index('NAME="$(source_name)"') < dream.index("set +e")  # nosec B101
+    assert (
+        'gbrain dream --dir "${PATH_BRAIN}" --source "${NAME}"' in dream
     )  # nosec B101
 
 
-def test_worker_supervisor_unchanged() -> None:
+def test_worker_and_doctor_require_explicit_consent_and_verified_setup() -> None:
     worker = _worker()
     assert "gbrain jobs supervisor --nice 10" in worker  # nosec B101
-    assert "wait_config" in worker  # nosec B101
+    assert worker.index("wait_background") < worker.index(
+        "gbrain jobs supervisor"
+    )  # nosec B101
+    doctor = _doctor_svc()
+    assert doctor.index("wait_background") < doctor.index(
+        "gbrain-doctor-once"
+    )  # nosec B101
+    lib = _read("rootfs/usr/local/lib/gbrain-aio-lib.sh")
+    body = lib[lib.index("wait_background()") : lib.index("wait_scheduled()")]
+    assert (
+        body.index("wait_config") < body.index("/scheduled") < body.index("/verified")
+    )  # nosec B101
+    assert "GBRAIN_SOURCE" not in body  # nosec B101
+    assert "wait_background" in lib[lib.index("wait_scheduled()") :]  # nosec B101
+    post = _read("rootfs/usr/local/bin/gbrain-first-sync-post")
+    assert post.index("gbrain-first-doctor") < post.index("/verified")  # nosec B101
+    for marker in ("need-first-sync", "need-first-doctor", "need-graph-backfill"):
+        assert post.index(marker) < post.index("/verified")  # nosec B101
     assert "autopilot" not in worker  # nosec B101
 
 
@@ -106,7 +130,7 @@ def test_autopilot_is_s6_longrun_configurable_no_worker() -> None:
     assert 'INTERVAL="${AUTOPILOT_INTERVAL:-1800}"' in auto  # nosec B101
     assert "--no-worker" in auto  # nosec B101
     assert "--install" not in auto  # nosec B101
-    assert "gbrain-push-after-cycle" in auto  # nosec B101
+    assert "gbrain-push-after-cycle" not in auto  # nosec B101
 
 
 def test_dream_and_doctor_are_in_container_timers() -> None:
@@ -133,14 +157,21 @@ def test_dream_and_doctor_are_in_container_timers() -> None:
     )  # nosec B101
 
 
-def test_no_force_push_and_token_stays_out_of_remote() -> None:
-    push = _read("rootfs/usr/local/bin/gbrain-push-after-cycle")
-    assert "push --force" not in push  # nosec B101
-    assert "git push --force" not in _rootfs_blob()  # nosec B101
-    assert "http.extraHeader=Authorization: Bearer" in push  # nosec B101
-    assert "remote set-url origin" in push  # nosec B101
-    assert "BRAIN_GIT_PUSH_URL" in push  # nosec B101
-    assert "autopilot-cycle" in push  # nosec B101
+def test_retired_git_fields_cannot_stage_or_push_user_files() -> None:
+    root = REPO_ROOT / "rootfs"
+    assert not (root / "usr/local/bin/gbrain-push-after-cycle").exists()  # nosec B101
+    for path in root.rglob("*"):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        script = path.read_text()
+        for forbidden in (
+            "add -A",
+            "remote set-url",
+            "push origin",
+            "git push",
+            "http.extraHeader",
+        ):
+            assert forbidden not in script, path  # nosec B101
 
 
 def test_no_hermes_jsonl_and_no_crontab_install() -> None:
@@ -188,8 +219,6 @@ def test_compose_and_env_example_include_optional_fields() -> None:
     env = _read(".env.example")
     for name in (
         "CHAT_MODEL",
-        "BRAIN_GIT_PUSH_URL",
-        "BRAIN_GIT_PUSH_TOKEN",
         "DOCTOR_REMEDIATE_MAX_USD",
         "SKILLOPT_ENABLED",
         "NIGHTLY_QUALITY_PROBE",

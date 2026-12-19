@@ -1,14 +1,16 @@
 # gbrain-aio
 
-Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and MCP server. One container includes PostgreSQL, Caddy and the background services.
+Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and MCP server. One container includes PostgreSQL 17, pgvector, an HTTPS endpoint and optional background services.
 
 **Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version. If your saved template includes `SOURCE_NAME` or `/my-brain`, [check the registered source](docs/upgrading.md#early-source-names) before changing any mappings.
 
 **New installation?** Use the [published Community Applications listing](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml). The [source template](gbrain-aio.xml) contains changes that can precede distribution. The published listing currently requires a password.
 
+**ARM64 users** should [pin a working version and save its data](docs/upgrading.md#arm64-before-updating) before the next change to `latest`. The planned production image targets Linux AMD64.
+
 ## What this is for
 
-GBrain is a self-hosted second brain. Point an AI agent harness at it and it becomes your persistent memory and knowledge store. **`gbrain-aio` packages GBrain so you can run it as a hosted GBrain MCP server** for agent frameworks like **Hermes Agent, OpenClaw, Codex**, and any harness that speaks MCP. Agents connect to it over HTTPS and get queryable memory — not a raw database.
+GBrain stores documents, relationships and search indexes for your agents. Connect a compatible MCP client over HTTPS and grant access to the intended source. Begin with a separate test library.
 
 ## What runs in the container
 
@@ -18,21 +20,20 @@ Caddy serves the admin page and MCP over HTTPS on port 3132. GBrain listens on l
 
 **These changes are in the source build. Check the [released image](https://github.com/wgross19/gbrain-aio/releases) and [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) before using them.** Earlier builds may select cloud chat models when you supply only an Ollama URL. On an existing brain, check your saved routing before connecting a provider.
 
-1. On the Ollama server, run `ollama pull embeddinggemma`. Verify it serves the model locally.
-2. In **Ollama Base URL**, enter an address reachable from the container, such as `http://ollama:11434/v1` on a shared Docker network. Leave both model fields for chat blank. The embedding preset is `ollama:embeddinggemma` at 768 dimensions.
-3. To connect later, leave the URL blank at first. Supply the URL and restart when ready to send the selected library there. The first index checks for missing vectors. For intentional keyword-only use, choose `none` under **Embedding Model** at first install. Switching a keyword-only database to a different vector width requires a migration.
-4. Check `gbrain-home/.gbrain/aio-status.json` under Appdata Root and retrieve a known document through the intended client. HTTP health alone says nothing about embedding coverage.
+1. On your Ollama server run `ollama pull embeddinggemma`. Verify that the server runs the model locally. Record its model ID. Changing the weights behind a tag can invalidate comparisons with stored vectors.
+2. In **Ollama Base URL**, enter an address the container can reach, such as `http://ollama:11434/v1` on a shared private network. Use `ollama:embeddinggemma` at 768 dimensions. Leave both chat fields, provider keys and optional background settings empty for local embedding only.
+3. To connect later, leave the endpoint blank. Supply it and restart when ready to send the selected library there. For intentional keyword-only use choose `none` under **Embedding Model** at first install. Treat any future model change as a separate migration, even at the same width.
+4. Check `gbrain-home/.gbrain/aio-status.json` under Appdata Root and search for a known document through a scoped client. Verify the stored vectors and meaning-based retrieval independently of HTTP health.
 
 See the [settings guide](docs/customization-guide.md) for alternate models, independent chat and background tasks, and [first-index states](docs/self-sufficient-spec.md#checking-first-index-progress).
 
 ## Which source receives my documents?
 
-| Starting point in this build                 | First setup                                                                                                                                                                                                           |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New empty Brain Path                         | GBrain creates the native `default` source there, initializes Git and selects it for writes.                                                                                                                          |
-| Tracked Git repository on a new installation | Back it up first. GBrain registers `brain` outside federated search, selects it for writes and starts indexing. Grant access explicitly.                                                                              |
-| Populated plain folder on a new installation | The same named source is registered, but automatic indexing waits. [Review and accept the first import](docs/self-sufficient-spec.md#review-a-plain-folder-before-import) before allowing GBrain to rewrite Markdown. |
-| Existing GBrain database and home            | The wrapper resolves the registered mount. It preserves the actual ID, user-selected default, access and embedding configuration. [Check the writer before replacing a container](docs/upgrading.md).                 |
+| Starting point | First setup in this source build |
+| --- | --- |
+| New empty Brain Path | Native `default` writes there. No Git repository is created automatically. |
+| Tracked Git checkout or plain folder with files | [Review and approve the inventory](docs/self-sufficient-spec.md#review-a-plain-folder-before-import) first. Client routes stay closed until approval and restart. GBrain can then register `brain` outside federated search and normalize Markdown. |
+| Existing GBrain database and home | Keep the actual registered ID, user-selected default, grants and embedding identity. [Check writer reservations before container replacement](docs/upgrading.md#check-the-writer-before-removing-the-old-container). An unregistered external folder stays unclaimed. |
 
 The host folder name can differ from the source ID. A second source does not change the destination selected by initial setup. The wrapper leaves later choices to you.
 
@@ -40,8 +41,8 @@ The host folder name can differ from the source ID. A second source does not cha
 
 1. In **Apps**, select **gbrain-aio**. Choose a dedicated Appdata Root for `/data/aio` and a separate, backed-up Brain Path at `/source/brain`. Use a new empty folder for a fresh brain.
 2. Set an alphanumeric `POSTGRES_PASSWORD` and a private `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` of at least 32 characters. Save both securely. Keep existing values during an upgrade.
-3. Set `GBRAIN_LAN_BIND` to the Unraid host's LAN IP, check the HTTPS port (default `3132`) and check the provider choices on your installed version. Check that the public URL and certificate match the address you will use.
-4. Apply and wait for initialization. Verify the installation's CA certificate before trusting it. Open `https://<server>:<host-port>/admin/` and sign in with the bootstrap token.
+3. Set `GBRAIN_LAN_BIND` to the Unraid host's LAN IP, check the HTTPS port (default `3132`) and check the provider choices on your installed version. Check the HTTPS origin and certificate names. Remove the optional session log mapping unless you intend to grant read access.
+4. Apply and wait for initialization. If a new installation reports `awaiting_import`, follow the [import procedure](docs/self-sufficient-spec.md#review-a-plain-folder-before-import) first. Verify the installation's CA certificate before trusting it. Open `https://<server>:<host-port>/admin/` and sign in with the bootstrap token.
 5. Add a disposable document, find it again and test your agent's authenticated MCP connection before importing a real collection.
 
 ## Requirements
@@ -49,10 +50,6 @@ The host folder name can differ from the source ID. A second source does not cha
 - Unraid (with Community Applications) or any Docker host
 - A LAN IP you control
 - For semantic search, an embedding provider reachable from the container. Local Ollama runs separately.
-
-## Not included
-
-- No host PostgreSQL — everything runs inside the container
 
 ## Persistence
 
@@ -72,10 +69,12 @@ Run these commands in an Unraid terminal. Substitute your container name if you 
 docker exec gbrain-aio aio version
 docker exec gbrain-aio aio config validate
 docker exec gbrain-aio aio doctor
-docker exec gbrain-aio aio diagnostics export > gbrain-aio-diagnostics.json
+(umask 077 && set -C && docker exec gbrain-aio aio diagnostics export > gbrain-aio-diagnostics.json)
 ```
 
-The configuration check inspects settings and mount presence. Doctor also checks local listeners. A notice is advisory. An error returns a nonzero status. Use `aio doctor --json` for scripts. A listening port does not prove an end-to-end application request, and Docker volumes can be anonymous. Verify host mappings before recreating a container.
+The configuration check inspects settings and mount presence. Doctor also checks local listeners. A notice is advisory. Required errors make `aio config validate`, `aio status` and `aio doctor` exit unsuccessfully. A successful `aio diagnostics export` only confirms the report was written. Read its findings. Use `aio doctor --json` for scripts. A listening port does not prove an end-to-end application request, and Docker volumes can be anonymous. Verify host mappings before recreating a container.
+
+On an intentional internal-only installation without a document mount, the Brain Path check reports an error and packaged snapshots are unavailable. Preserve that layout and use the [stopped-copy procedure](docs/upgrading.md). Adding an empty mount cannot recover a missing library.
 
 The export includes only fixed check names, outcomes and advice. It omits log contents, credentials, host paths and user files. Review the local JSON before sharing it. The command uploads nothing.
 
@@ -98,6 +97,6 @@ docker exec gbrain-aio aio backup list
 docker exec gbrain-aio aio backup verify POINT
 ```
 
-To rehearse a restore, add a separate empty writable host folder mapped to `/restore` on an isolated recovery container. Run `docker exec RECOVERY_CONTAINER aio backup restore POINT`. This stages files under `/restore/POINT`. It never switches the live instance. Use the same image version and a fresh isolated instance with separate ports and no external clients. The staging process can change file ownership. Before starting the copy, [check the original owners, permissions and writer records](docs/upgrading.md#make-a-recoverable-copy). Preserve the original document target, typically `/source/brain`. For a consolidated root, place recovered `postgres` under `data/postgres`, `state` under `gbrain-home` and `caddy` under `caddy` in a new directory mapped to `/data/aio`. For split storage keep Appdata Mode unset and map them to `/data/postgres`, `/var/lib/gbrain` and `/config/caddy`. Verify known records, write a test record, restart and read it again. Preserve originals until the recovery has been validated. A prior image alone cannot undo a data migration.
+To rehearse a restore, add a separate empty writable host folder mapped to `/restore` on an isolated recovery container. Run `docker exec RECOVERY_CONTAINER aio backup restore POINT`. This stages files under `/restore/POINT`. It never switches the live instance. Use the same image version and a fresh isolated instance with separate ports and no external clients. The new schema 2 helper checks numeric owners, permissions and file hashes on restore. Older backups can lack ownership information. Before starting the copy, [check the original owners, permissions and writer records](docs/upgrading.md#make-a-recoverable-copy). Map the restored `brain` folder to the original document target, typically `/source/brain` or `/my-brain`. Recover any additional document roots separately. For a consolidated root, place recovered `postgres` under `data/postgres`, `state` under `gbrain-home` and `caddy` under `caddy` in a new directory mapped to `/data/aio`. For split storage keep Appdata Mode unset and map them to `/data/postgres`, `/var/lib/gbrain` and `/config/caddy`. Verify known records, write a test record, restart and read it again. Preserve originals until the recovery has been validated. A prior image alone cannot undo a data migration.
 
-Daily Backups defaults to off. Set `AIO_BACKUP_ENABLED=true` after a successful rehearsal. The service checks hourly after 02:00 UTC and keeps seven backup days and four ISO weeks by default. The newest point in each period counts, and periods can overlap. Manual snapshots are never rotated. Inspect `aio backup list` and the container log regularly.
+Daily Backups defaults to off. Set `AIO_BACKUP_ENABLED=true` after a successful rehearsal. The service checks hourly after 02:00 UTC and keeps seven backup days and four ISO weeks by default. The newest point in each period counts, and periods can overlap. Manual snapshots are excluded from rotation. Scheduling requires a verified source, both copies of its writer reservation and successful first-index checks. Before taking or expiring scheduled points it compares the mounted directory, owner stamp and active database writer with this boot’s verified identity. It leaves missing records alone. Unresolved imports, missing storage and damaged prior points can suspend rotation. Inspect `aio backup list` and the container log regularly.

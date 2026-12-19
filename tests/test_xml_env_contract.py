@@ -94,8 +94,7 @@ def test_every_xml_variable_target_is_consumed_by_chain() -> None:
     consumed_by_setup = set()
     for helper in LIB.parent.glob("gbrain_*.py"):
         consumed_by_setup |= set(re.findall(r'"([A-Z][A-Z0-9_]+)"', helper.read_text()))
-    # Every other helper under rootfs/usr/local/bin (dream-once, doctor-once,
-    # push-after-cycle, ...) also consumes XML-triggered vars.
+    # Other service helpers also consume XML-triggered variables.
     for helper in (APP / "rootfs/usr/local/bin").iterdir():
         consumed_by_setup |= set(
             re.findall(r"\$\{([A-Z][A-Z0-9_]+)(?::-[^}]*)?-?\}", helper.read_text())
@@ -105,7 +104,6 @@ def test_every_xml_variable_target_is_consumed_by_chain() -> None:
     runtime_consumed = {
         "GBRAIN_ADMIN_BOOTSTRAP_TOKEN",
         "POSTGRES_PASSWORD",
-        "BRAIN_GIT_PUSH_TOKEN",
         "TOGETHER_API_KEY",
         # Vendor keys are read by the gbrain gateway directly from the
         # container env (with-contenv passthrough), never by setup scripts.
@@ -152,6 +150,71 @@ def test_only_key_required_providers_have_xml_key_fields() -> None:
     ), f"key fields mismatch: {key_targets ^ expected}"  # nosec B101 # test assertions
 
 
+def template_fields() -> dict[str, ET.Element]:
+    tree = ET.parse(XML)  # nosec B314  # local checked-in file only
+    fields = {}
+    for field in tree.iter("Config"):
+        target = field.get("Target", "")
+        assert target and target not in fields  # nosec B101
+        fields[target] = field
+    return fields
+
+
+def test_v2_template_defaults_and_secrets() -> None:
+    fields = template_fields()
+    assert len(fields) == 47  # nosec B101
+    for target, mode in (
+        ("/backups", "rw"),
+        ("/data/aio", "rw"),
+        ("/source/brain", "rw"),
+        ("/session-logs", "ro"),
+    ):
+        field = fields[target]
+        assert field.get("Type") == "Path" and field.get("Mode") == mode  # nosec B101
+    assert fields["3132"].get("Mode") == "tcp"  # nosec B101
+    assert (
+        fields["GBRAIN_ADMIN_BOOTSTRAP_TOKEN"].get("Required") == "true"
+    )  # nosec B101
+    assert fields["POSTGRES_PASSWORD"].get("Required") == "false"  # nosec B101
+    assert fields["AIO_GENERATE_SECRETS"].text == "true"  # nosec B101
+    assert fields["AIO_BACKUP_ENABLED"].text == "false"  # nosec B101
+    for key in (
+        "/backups",
+        "AIO_BACKGROUND_TASKS",
+        "DOCTOR_REMEDIATE_MAX_USD",
+        "SKILLOPT_ENABLED",
+        "NIGHTLY_QUALITY_PROBE",
+        "PARSER_PROBE_ENABLED",
+        "OLLAMA_BASE_URL",
+        "CHAT_PROVIDER",
+        "CHAT_MODEL",
+        "EMBEDDING_MODEL",
+        "EMBEDDING_DIMENSIONS",
+    ):
+        assert not fields[key].get("Default") and not fields[key].text  # nosec B101
+    for target, field in fields.items():
+        if target.endswith(("_PASSWORD", "_TOKEN", "_API_KEY")):
+            assert field.get("Mask") == "true"  # nosec B101
+            assert not field.get("Default") and not field.text  # nosec B101
+
+
+def test_legacy_git_fields_remain_masked_and_inert() -> None:
+    fields = template_fields()
+    for name in ("BRAIN_GIT_PUSH_URL", "BRAIN_GIT_PUSH_TOKEN"):
+        field = fields[name]
+        assert field.get("Display") == "advanced"  # nosec B101
+        assert field.get("Mask") == "true" and not field.get("Default")  # nosec B101
+        assert "retired" in field.get("Description", "").lower()  # nosec B101
+        assert (
+            name in _bootstrap_env_reads() and name not in _runtime_env_keys()
+        )  # nosec B101
+        for path in (LIB, APP / "rootfs/usr/local/bin/gbrain"):
+            assert any(
+                line.strip().startswith("unset ") and name in line
+                for line in path.read_text().splitlines()
+            )  # nosec B101
+
+
 def test_runtime_env_matches_xml_surface() -> None:
     runtime_keys = _runtime_env_keys()
     xml_targets = set(xml_vars())
@@ -160,6 +223,12 @@ def test_runtime_env_matches_xml_surface() -> None:
     internal = {
         "DATABASE_URL",
         "GBRAIN_DATABASE_URL",
+        "GBRAIN_DIRECT_DATABASE_URL",
+        "GBRAIN_SELF_UPGRADE_MODE",
+        "GBRAIN_EMBEDDING_MODEL",
+        "GBRAIN_EMBEDDING_DIMENSIONS",
+        "GBRAIN_SWEEP",
+        "GBRAIN_NOTIFIER",
         "GBRAIN_HOME",
         "GBRAIN_HTTP_PORT",
         "GBRAIN_HTTP_BIND",
@@ -252,8 +321,20 @@ def test_bootstrap_derives_paths_from_aio_appdata() -> None:
     assert (  # nosec B101
         "POSTGRES_DATA=" in s and "GBRAIN_HOME_DIR=" in s and "CADDY_CERTS=" in s
     )  # nosec B101
-    # adoption migration present (legacy -> single root)
-    assert "migrating gbrain-home" in s  # nosec B101
+    # Changing layouts is an offline recovery operation. Inspect both roots
+    # together before touching a persistent directory or generating a secret.
+    preflight = s.index("gbrain_storage.py preflight")
+    assert "adopt_tree" not in s and "migrating gbrain-home" not in s  # nosec B101
+    assert preflight < s.index("if [[ -s ${POSTGRES_DATA}/PG_VERSION ]]")  # nosec B101
+    for value in (
+        'POSTGRES_DATA="${AIO_APPDATA}/data/postgres"',
+        'GBRAIN_HOME_DIR="${AIO_APPDATA}/gbrain-home"',
+        'CADDY_CERTS="${AIO_APPDATA}/caddy"',
+        'POSTGRES_DATA="/data/postgres"',
+        'GBRAIN_HOME_DIR="/var/lib/gbrain"',
+        'CADDY_CERTS="/config/caddy"',
+    ):
+        assert preflight < s.index(value) < s.index("aio_secret ")  # nosec B101
 
 
 def test_runtime_env_carries_derived_paths() -> None:

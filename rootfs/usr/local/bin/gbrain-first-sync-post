@@ -12,3 +12,16 @@ if [[ -f /run/gbrain-aio/source ]]; then
 	/usr/local/bin/gbrain-graph-backfill
 fi
 /usr/local/bin/gbrain-first-doctor
+
+# The jobs supervisor and timers wait until the selected source has actually
+# finished first import and diagnosis. Never accept a prior boot's receipt.
+STATE="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain
+for marker in need-first-sync need-first-doctor need-graph-backfill; do
+	if [[ -e "${STATE}/${marker}" || -L "${STATE}/${marker}" ]]; then
+		log "Background tasks paused pending first import, embeddings or diagnosis."
+		exit 0
+	fi
+done
+[[ -s /run/gbrain-aio/ready && ! -e /run/gbrain-aio/awaiting-import ]] || exit 1
+[[ ! -L /run/gbrain-aio/verified && ! -d /run/gbrain-aio/verified ]] || exit 1
+gbrain_as install -m 0600 /dev/null /run/gbrain-aio/verified

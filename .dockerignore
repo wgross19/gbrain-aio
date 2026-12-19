@@ -1,6 +1,9 @@
-.git
-data
-gbrain-home
-caddy
-.env
-*.log
+# The runtime overlay is the only local build input.
+**
+!rootfs/
+!rootfs/**
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
+**/.env
+**/*.log

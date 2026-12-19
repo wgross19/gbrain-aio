@@ -6,44 +6,47 @@
 set -euo pipefail
 
 usage() {
-  printf 'usage: gbrain-sleep-until HH:MM | weekday HH:MM\n' >&2
-  exit 64
+	printf 'usage: gbrain-sleep-until HH:MM | weekday HH:MM\n' >&2
+	exit 64
 }
 
+[[ $# == 1 || $# == 2 ]] || usage
+HHMM="${!#}"
+# date -d also accepts relative phrases. A past result could turn an
+# unattended paid task into a loop with only one second between runs.
+[[ ${HHMM} =~ ^([01]?[0-9]|2[0-3]):[0-5][0-9]$ ]] || usage
+export LC_ALL=C
+
 if [ "$#" -eq 1 ]; then
-  HHMM="$1"
-  now="$(date +%s)"
-  next="$(date -d "today ${HHMM}" +%s)"
-  if [ "${now}" -ge "${next}" ]; then
-    next="$(date -d "tomorrow ${HHMM}" +%s)"
-  fi
+	now="$(date +%s)"
+	next="$(date -d "today ${HHMM}" +%s)"
+	if [ "${now}" -ge "${next}" ]; then
+		next="$(date -d "tomorrow ${HHMM}" +%s)"
+	fi
 elif [ "$#" -eq 2 ]; then
-  DAY="$1"
-  HHMM="$2"
-  case "${DAY}" in
-    mon|monday|1) DAY=monday ;;
-    tue|tuesday|2) DAY=tuesday ;;
-    wed|wednesday|3) DAY=wednesday ;;
-    thu|thursday|4) DAY=thursday ;;
-    fri|friday|5) DAY=friday ;;
-    sat|saturday|6) DAY=saturday ;;
-    sun|sunday|7) DAY=sunday ;;
-    *) usage ;;
-  esac
-  now="$(date +%s)"
-  today_name="$(date +%A | tr '[:upper:]' '[:lower:]')"
-  today_slot="$(date -d "today ${HHMM}" +%s)"
-  if [ "${today_name}" = "${DAY}" ] && [ "${now}" -lt "${today_slot}" ]; then
-    next="${today_slot}"
-  else
-    next="$(date -d "next ${DAY} ${HHMM}" +%s)"
-  fi
+	DAY="$1"
+	case "${DAY}" in
+	mon | monday | 1) DAY=monday ;;
+	tue | tuesday | 2) DAY=tuesday ;;
+	wed | wednesday | 3) DAY=wednesday ;;
+	thu | thursday | 4) DAY=thursday ;;
+	fri | friday | 5) DAY=friday ;;
+	sat | saturday | 6) DAY=saturday ;;
+	sun | sunday | 7) DAY=sunday ;;
+	*) usage ;;
+	esac
+	now="$(date +%s)"
+	today_name="$(date +%A | tr '[:upper:]' '[:lower:]')"
+	today_slot="$(date -d "today ${HHMM}" +%s)"
+	if [ "${today_name}" = "${DAY}" ] && [ "${now}" -lt "${today_slot}" ]; then
+		next="${today_slot}"
+	else
+		next="$(date -d "next ${DAY} ${HHMM}" +%s)"
+	fi
 else
-  usage
+	usage
 fi
 
 delta=$((next - now))
-if [ "${delta}" -lt 1 ]; then
-  delta=1
-fi
+[ "${delta}" -gt 0 ] || usage
 sleep "${delta}"
