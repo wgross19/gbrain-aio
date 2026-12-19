@@ -8,10 +8,15 @@ set -euo pipefail
 
 load_runtime
 wait_postgres
-wait_config
+wait_background
 
 while true; do
-  /usr/local/bin/gbrain-sleep-until "$(doctor_day)" "$(doctor_at)"
-  log "weekly doctor"
-  /usr/local/bin/gbrain-doctor-once || log "warn: weekly doctor failed"
+	/usr/local/bin/gbrain-sleep-until "$(doctor_day)" "$(doctor_at)" || {
+		log "Weekly doctor paused. Check DOCTOR_DAY and DOCTOR_AT and restart."
+		# A valid local time can be absent on a daylight saving transition.
+		sleep 3600
+		continue
+	}
+	log "weekly doctor"
+	/usr/local/bin/gbrain-doctor-once || log "warn: weekly doctor failed"
 done

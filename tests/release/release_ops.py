@@ -3,7 +3,7 @@
 Compact reuse of the validated aio-fleet upgrade rehearsal mechanics on the
 verified DinD daemon: single-root env (AIO_APPDATA=/data/aio), brain volume at
 /source/brain, HTTPS health on 127.0.0.1:3132 via Caddy, seed-by-git commit,
-previous-container-only first-install grant, `gbrain put` --source app writes,
+previous-container-only fixture import, `gbrain put` --source app writes,
 and Postgres page-registration checks. Everything runs with --network none so
 the suite can never reach an external or paid model. The suite never pulls:
 both immutable input images must already exist on the DinD daemon.
@@ -12,13 +12,16 @@ both immutable input images must already exist on the DinD daemon.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import os
 import re
 import shutil
 import subprocess  # nosec B404 - Docker CLI test harness; no shell interpolation
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from tests.release.release_contract import (
     ABSENT_TERM,
@@ -51,9 +54,7 @@ PROVIDER_ENV_KEYS = (
     "GROQ_API_KEY",
     "VOYAGE_API_KEY",
     "TOGETHER_API_KEY",
-)
-_PRIVATE_HOST_RE = re.compile(
-    r"^(https?://)?(localhost|127\.|0\.0\.0\.0|\[::1\]|::1|192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)"
+    "OLLAMA_API_KEY",
 )
 
 
@@ -66,7 +67,11 @@ class CheckoutRecoveryRequired(ReleaseChoreographyError):
 
 
 def d(
-    *args: str, check: bool = True, timeout: int = 120, stdin: str | None = None
+    *args: str,
+    check: bool = True,
+    timeout: int = 120,
+    stdin: str | None = None,
+    fixture_env: dict[str, str] | None = None,
 ) -> str | None:
     """Run one docker CLI command against the DinD daemon (env carries the TLS trio)."""
     try:
@@ -74,6 +79,7 @@ def d(
             subprocess.run(  # nosec B603 - tests execute trusted local commands only
                 [shutil.which("docker") or "/usr/bin/docker", *args],
                 input=stdin,
+                env={**os.environ, **fixture_env} if fixture_env is not None else None,
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -91,6 +97,10 @@ def d(
             ) from exc
         return None
     if check and completed.returncode:
+        if fixture_env is not None:
+            raise ReleaseChoreographyError(
+                f"Unable to launch fixture (rc={completed.returncode})"
+            )
         raise ReleaseChoreographyError(
             f"docker {args[0]} failed (rc={completed.returncode}): {completed.stderr[-800:]} "
             f"{completed.stdout[-200:]}"
@@ -318,10 +328,10 @@ def boot(
     argv = ["run", "-d", "--network", "none", "--name", name]
     for volume, target in mounts.items():
         argv += ["-v", f"{volume}:{target}"]
-    for key, value in env.items():
-        argv += ["-e", f"{key}={value}"]
+    for key in env:
+        argv += ["-e", key]
     argv.append(image_ref)
-    d(*argv, timeout=90)
+    d(*argv, timeout=90, fixture_env=env)
     network_mode = d("inspect", "--format", "{{.HostConfig.NetworkMode}}", name)
     if network_mode != "none":
         raise ReleaseChoreographyError(
@@ -353,8 +363,92 @@ def wait_https_health(
     )
 
 
+def seed_previous_git(name: str, fixture: dict, secrets: tuple[str, ...]) -> dict:
+    """Review only this run's disposable Git library, never the replacement."""
+    token = fixture["run_token"]
+    if not re.fullmatch(r"aio-rel-[a-f0-9]{8}", token) or name != token + "-previous":
+        raise ReleaseChoreographyError("Refusing consent outside the seed fixture")
+    setup = "/usr/local/bin/gbrain-first-boot"
+    mode = exec_container(
+        name,
+        "sh",
+        "-ec",
+        """
+        if test -f /run/gbrain-aio/awaiting-import; then
+            echo review
+        elif test -f /usr/local/lib/gbrain_setup.py &&
+             grep -Fq -- '--review-import' /usr/local/lib/gbrain_setup.py; then
+            exit 1
+        else
+            echo legacy
+        fi
+        """,
+    )
+    if mode == "legacy":
+        # Historical images needed the private, ephemeral parent made writable.
+        exec_container(name, "chown", "99:100", "/source")
+        exec_container(name, "bash", setup, timeout=900)
+        return {"mode": mode}
+    if mode != "review":
+        raise ReleaseChoreographyError("Unknown first-install policy")
+
+    def check_held() -> None:
+        exec_container(
+            name,
+            "sh",
+            "-ec",
+            """
+            test -f /run/gbrain-aio/awaiting-import
+            test ! -e /run/gbrain-aio-clients-ready
+            test ! -e /run/gbrain-aio/verified
+            test ! -e /source/brain/.gbrain-owner.json
+            test ! -e /source/brain/.gbrain-managed
+            test ! -e /source/brain/.git/gbrain-managed.json
+            """,
+        )
+        for page in fixture["git_pages"]:
+            out = exec_container(name, "sha256sum", "/source/brain/" + page["path"])
+            if not out or out.split()[0] != page["sha256"]:
+                raise ReleaseChoreographyError("Git fixture changed before import")
+
+    check_held()
+    preview = json.loads(exec_container(name, setup, "--review-import") or "{}")
+    if (
+        not isinstance(preview, dict)
+        or preview.get("kind") != "git"
+        or not isinstance(preview.get("sha256"), str)
+        or not re.fullmatch("[0-9a-f]{64}", preview["sha256"])
+        or type(preview.get("files")) is not int
+        or preview["files"] <= len(fixture["git_pages"])
+        or type(preview.get("bytes")) is not int
+        or preview["bytes"]
+        <= sum(len(p["text"].encode()) for p in fixture["git_pages"])
+    ):
+        raise ReleaseChoreographyError("Expected the synthetic Git inventory")
+    check_held()
+    exec_container(name, setup, "--accept-import", preview["sha256"])
+    check_held()
+    d("restart", "-t", "60", name, timeout=180)
+    wait_https_health(name, secrets)
+    exec_container(
+        name,
+        "sh",
+        "-ec",
+        """
+        test ! -e /run/gbrain-aio/awaiting-import
+        test -f /run/gbrain-aio-clients-ready
+        test "$(cat /run/gbrain-aio/source)" = brain
+        """,
+    )
+    return {"mode": mode, "review_sha256": preview["sha256"]}
+
+
 def wait_page_registered(
-    name: str, slug: str, budget: int = REGISTRATION_BUDGET
+    name: str,
+    slug: str,
+    budget: int = REGISTRATION_BUDGET,
+    *,
+    legacy_seed: bool = False,
 ) -> None:
     def registered() -> bool:
         return _page_rows(name, slug) == "1"
@@ -366,14 +460,20 @@ def wait_page_registered(
         if not is_running(name):
             break
         time.sleep(2)
-    gbrain_cli(name, "sync", "--source", "brain", "--no-pull", check=False, timeout=150)
-    deadline = time.monotonic() + budget
-    while time.monotonic() < deadline:
-        if registered():
-            return
-        if not is_running(name):
-            break
-        time.sleep(2)
+    if legacy_seed and name.endswith("-previous"):
+        # No fallback import on the candidate, after a CLI write, or after
+        # native reviewed setup. A missing row there fails the rehearsal.
+        gbrain_cli(
+            name,
+            "sync",
+            "--source",
+            "brain",
+            "--no-pull",
+            "--no-embed",
+            "--no-extract",
+            timeout=150,
+        )
+        return wait_page_registered(name, slug, budget)
     raise ReleaseChoreographyError(
         f"{slug} never registered in the DB on {name}; final rows="
         f"{_page_rows(name, slug)}"
@@ -538,54 +638,92 @@ def put_page(
     }
 
 
-def paid_model_surface(name: str) -> dict:
-    env_text = exec_container(name, "printenv", check=False) or ""
-    present: list[str] = []
-    parsed: dict[str, str] = {}
-    for line in env_text.splitlines():
-        if "=" in line:
-            key, value = line.split("=", 1)
-            parsed[key] = value
-            if key in PROVIDER_ENV_KEYS and value.strip():
-                present.append(key)
-    ollama = parsed.get("OLLAMA_BASE_URL", "").strip()
-    ollama_state = (
-        "absent"
-        if not ollama
-        else ("private" if _PRIVATE_HOST_RE.match(ollama) else f"public:{ollama}")
-    )
-    config_raw = (
-        exec_container(
-            name, "cat", "/data/aio/gbrain-home/.gbrain/config.json", check=False
+def _local_provider_url(raw: str) -> bool:
+    """Accept an explicit LAN or loopback host only in these isolated fixtures."""
+    if not isinstance(raw, str) or re.search(r"[\s%\\]", raw):
+        return False
+    try:
+        endpoint = urlsplit(raw)
+        if (
+            endpoint.scheme not in ("http", "https")
+            or not endpoint.hostname
+            or endpoint.username is not None
+            or endpoint.password is not None
+            or endpoint.query
+            or endpoint.fragment
+            or endpoint.port == 0
+        ):
+            return False
+        if endpoint.hostname == "localhost":
+            return True
+        address = ipaddress.ip_address(endpoint.hostname)
+        return address.is_loopback or any(
+            address in ipaddress.ip_network(network)
+            for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
         )
-        or ""
+    except ValueError:
+        return False
+
+
+def paid_model_surface(name: str) -> dict:
+    # A failed probe cannot prove absence. Never echo raw env, URLs, config
+    # paths or values into the receipt or a failed subprocess diagnostic.
+    env_text = exec_container(name, "printenv", "-0", check=False)
+    if not env_text or not env_text.endswith("\0"):
+        raise ReleaseChoreographyError("Provider environment unavailable")
+    present: set[str] = set()
+    parsed: dict[str, str] = {}
+    for line in env_text[:-1].split("\0"):
+        key, sep, value = line.partition("=")
+        if not key or not sep or key in parsed:
+            raise ReleaseChoreographyError("Ambiguous provider environment")
+        parsed[key] = value
+        if value.strip():
+            if key in PROVIDER_ENV_KEYS:
+                present.add(key)
+            elif key.upper().endswith("_API_KEY"):
+                present.add("other provider key")
+    if (
+        parsed.get("AIO_APPDATA") != "/data/aio"
+        or parsed.get("POSTGRES_DB") != "gbrain"
+    ):
+        raise ReleaseChoreographyError("Unexpected release fixture environment")
+    ollama = parsed.get("OLLAMA_BASE_URL", "")
+    config_raw = exec_container(
+        name, "cat", "/data/aio/gbrain-home/.gbrain/config.json", check=False
     )
-    flagged: list[str] = []
-    if config_raw.strip():
-        try:
+    try:
+        config = json.loads(config_raw or "")
+    except ValueError:
+        raise ReleaseChoreographyError("Provider configuration unavailable") from None
+    if not isinstance(config, dict) or config.get("engine") != "postgres":
+        raise ReleaseChoreographyError("Unexpected provider configuration")
+    flagged: set[str] = set()
 
-            def walk(node, path: str = "") -> None:
-                if isinstance(node, dict):
-                    for key, value in node.items():
-                        child = f"{path}.{key}" if path else key
-                        if (
-                            isinstance(value, str)
-                            and value.strip()
-                            and ("apikey" in key.lower() or "api_key" in key.lower())
-                        ):
-                            flagged.append(child)
-                        walk(value, child)
-                elif isinstance(node, list):
-                    for index, value in enumerate(node):
-                        walk(value, f"{path}[{index}]")
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if "apikey" in re.sub("[^a-z]", "", key.lower()) and value:
+                    flagged.add("provider credential")
+                if key == "provider_base_urls" and (
+                    not isinstance(value, dict)
+                    or any(not _local_provider_url(url) for url in value.values())
+                ):
+                    flagged.add("unverified provider endpoint")
+                walk(value)
+        elif isinstance(node, list):
+            for entry in node:
+                walk(entry)
 
-            walk(json.loads(config_raw))
-        except ValueError:
-            flagged.append("config.json unparseable")
+    walk(config)
     return {
-        "provider_env_keys_present": present,
-        "ollama_base_url": ollama_state,
-        "config_flagged_keys": flagged,
+        "provider_env_keys_present": sorted(present),
+        "ollama_base_url": (
+            "absent"
+            if not ollama
+            else "private" if _local_provider_url(ollama) else "unverified"
+        ),
+        "config_flagged_keys": sorted(flagged),
     }
 
 
@@ -825,12 +963,12 @@ def run_choreography(
         boot(previous["ref"], old_name, env, mounts)
         owned_containers.append(old_name)
         wait_https_health(old_name, redaction_values)
-        # Known first-install grant, proven by the rehearsal, for the disposable
-        # previous container only. The candidate boots through its own /init path.
-        d("exec", old_name, "chown", "99:100", "/source")
-        d("exec", old_name, "bash", "/usr/local/bin/gbrain-first-boot", timeout=900)
+        seed = seed_previous_git(old_name, fixture, redaction_values)
+        receipts["fixture"]["first_import"] = seed
         for page in fixture["git_pages"]:
-            wait_page_registered(old_name, page["slug"])
+            wait_page_registered(
+                old_name, page["slug"], legacy_seed=seed["mode"] == "legacy"
+            )
         witness = put_page(
             old_name,
             fixture["put_witness"]["slug"],
@@ -896,6 +1034,7 @@ def run_choreography(
 
         d("restart", "-t", "60", new_name, timeout=180)
         wait_https_health(new_name, redaction_values)
+        receipts["contract"]["restart"] = paid_model_surface(new_name)
         receipts["searches"]["restart"] = {
             term: search_settled(new_name, term, fixture["expected_hits"][term])
             for term in fixture["terms"]

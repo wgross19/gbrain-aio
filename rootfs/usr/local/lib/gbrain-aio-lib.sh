@@ -10,19 +10,35 @@ fi
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
 load_runtime() {
+	local key
+	unset BRAIN_GIT_PUSH_URL BRAIN_GIT_PUSH_TOKEN
+	# Block inherited libpq host, service, option and credential overrides.
+	for key in "${!PG@}"; do unset "${key}"; done
+	[[ -f /run/gbrain-aio-bootstrap-ready ]] || return 1
 	set -a
 	# shellcheck disable=SC1090,SC1091
 	. "$(aio_runtime_env)"
 	set +a
+	# Service and setup invocations operate on this bundled host. Never
+	# select a mounted brain by the process working directory.
+	export GBRAIN_BRAIN_ID=host
 }
 source_name() {
-	# Option B: neutral fixed source id. Mount target is /source/brain; the
-	# source id, mount name, and basename are one and the same by design.
-	printf 'brain'
+	local name ready
+	[[ -f /run/gbrain-aio/source && ! -L /run/gbrain-aio/source ]] || return 1
+	[[ -f /run/gbrain-aio/ready && ! -L /run/gbrain-aio/ready ]] || return 1
+	name="$(cat /run/gbrain-aio/source)" || return 1
+	ready="$(cat /run/gbrain-aio/ready)" || return 1
+	[[ ${name} =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ && ${name} == "${ready}" ]] || return 1
+	printf '%s' "${name}"
 }
 
 source_path() {
-	printf '/source/brain'
+	case "$(cat /run/gbrain-aio/path)" in
+	/my-brain) printf '/my-brain' ;;
+	/source/brain) printf '/source/brain' ;;
+	*) return 1 ;;
+	esac
 }
 
 dream_at() {
@@ -48,7 +64,11 @@ aio_home() {
 }
 
 aio_runtime_env() {
-	printf '%s' "$(aio_home)/runtime.env"
+	if [[ ${EUID} == 0 ]]; then
+		printf '/run/gbrain-aio-runtime.env'
+	else
+		printf '/run/gbrain-aio-cli.env'
+	fi
 }
 
 config_json() {
@@ -65,7 +85,7 @@ is_on() {
 wait_postgres() {
 	local i
 	for i in $(seq 1 60); do
-		if pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+		if gosu postgres env -i PATH=/usr/bin:/bin /usr/lib/postgresql/17/bin/pg_isready -h /run/postgresql -p 5432 -U postgres -d postgres >/dev/null 2>&1; then
 			return 0
 		fi
 		sleep 1
@@ -77,9 +97,8 @@ wait_postgres() {
 wait_vector() {
 	local db i
 	db="${POSTGRES_DB:-gbrain}"
-	export PGPASSWORD="${POSTGRES_PASSWORD-}"
 	for i in $(seq 1 90); do
-		if gosu postgres psql -d "${db}" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'" 2>/dev/null | grep -qx 1; then
+		if gosu postgres env -i PATH=/usr/bin:/bin /usr/lib/postgresql/17/bin/psql -Xw -h /run/postgresql -p 5432 -U postgres -d "${db}" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'" 2>/dev/null | grep -qx 1; then
 			return 0
 		fi
 		sleep 1
@@ -91,12 +110,12 @@ wait_vector() {
 wait_config() {
 	local i
 	for i in $(seq 1 180); do
-		if [[ -f "$(config_json)" ]]; then
+		if [[ -s /run/gbrain-aio/ready && -f "$(config_json)" ]]; then
 			return 0
 		fi
 		sleep 1
 	done
-	log "config.json did not appear"
+	log "waiting for GBrain setup or writer recovery"
 	return 1
 }
 
@@ -104,14 +123,19 @@ gbrain_as() {
 	gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" "$@"
 }
 
-normalize_ollama_v1() {
-	local base="${1-}"
-	base="${base%/}"
-	if [[ -z ${base} ]]; then
-		return 0
+wait_background() {
+	wait_config
+	if [[ ! -f /run/gbrain-aio/scheduled || -L /run/gbrain-aio/scheduled ]]; then
+		exec sleep infinity
 	fi
-	case "${base}" in
-	*/v1) printf '%s' "${base}" ;;
-	*) printf '%s/v1' "${base}" ;;
-	esac
+	until [[ -f /run/gbrain-aio/verified && ! -L /run/gbrain-aio/verified ]]; do sleep 2; done
+	[[ ! -e /run/gbrain-aio/awaiting-import && ! -L /run/gbrain-aio/awaiting-import ]] || return 1
+	[[ -f /run/gbrain-aio/scheduled && ! -L /run/gbrain-aio/scheduled ]] || return 1
+	source_name >/dev/null || return 1
+}
+
+wait_scheduled() {
+	wait_background
+	GBRAIN_SOURCE="$(source_name)"
+	export GBRAIN_SOURCE
 }

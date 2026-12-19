@@ -25,8 +25,7 @@ This suite checks a specific GBrain replacement pair. With the prerequisites bel
   proof. Receipts distinguish the tested releases (refs/ids/revisions) from
   the checkout that ran the suite (`checkout.git_head`).
 - No network: every container runs `--network none`. No external/paid model:
-  provider keys must be absent, config must carry no API keys, and a public
-  `OLLAMA_BASE_URL` is rejected. The retrieval eval only uses gbrain's
+  provider keys must be absent, the saved PostgreSQL configuration must be readable and free of API keys, and provider overrides must use explicit loopback or private addresses. A failed probe fails qualification. Repeat the checks after recreation and restart. The retrieval eval only uses gbrain's
   keyword search path (no LLM expansion).
 - Unique volumes/containers per run (`aio-rel-<id>-*`); existing resources
   are never touched, and teardown removes only what the run created.

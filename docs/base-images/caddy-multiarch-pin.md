@@ -1,5 +1,9 @@
 # Caddy base pin: single-arch child -> verified multi-arch index
 
+> Historical record. The original AMD64 child stayed identical during the
+> 2.10.2 index repair. The [current dependency pins](production-pins.md) change
+> those bytes and require fresh native qualification.
+
 Date: 2026-11-22 · Scope: `gbrain-aio` Dockerfile base stage (`caddy`), read-only
 registry verification. No image build, no push, no merge.
 

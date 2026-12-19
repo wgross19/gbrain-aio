@@ -1,0 +1,9 @@
+#!/bin/bash
+# Exercise the same TLS proxy as clients, including during first-import review.
+set -eu
+[[ -f /run/gbrain-aio-tls-ready ]] || exit 1
+# shellcheck disable=SC1091
+. /usr/local/lib/gbrain-aio-lib.sh
+load_runtime
+exec curl -q --noproxy '*' -fsS --max-time 4 --cacert "${CERT_DIR?}/ca.pem" \
+	https://127.0.0.1:3132/health >/dev/null

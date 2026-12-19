@@ -83,12 +83,12 @@ def test_persistence_readback_after_recreate_and_restart(release_run) -> None:
 def test_paid_model_surface_is_disabled(release_run) -> None:
     """No provider credential in the environment, no paid endpoint in config, and
     a private/-absent Ollama base for every container under test."""
-    for role in ("previous", "candidate"):
+    for role in ("previous", "candidate", "restart"):
         surface = release_run["contract"][role]
         assert surface["provider_env_keys_present"] == [], role  # nosec B101
         assert surface["config_flagged_keys"] == [], role  # nosec B101
         ollama = surface["ollama_base_url"]
-        assert ollama in ("absent",) or ollama.startswith("private"), role  # nosec B101
+        assert ollama in ("absent", "private"), role  # nosec B101
 
 
 def test_only_uniquely_named_volumes_were_touched(release_run) -> None:

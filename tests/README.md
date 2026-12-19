@@ -4,6 +4,8 @@ The application suite covers lifecycle and policy. See the [release qualificatio
 
 ## Layout
 
+- `tests/test_native_setup.py` exercises provider choices, source binding, interruption, recovery and vector coverage. Run `python -m pytest tests/test_*.py` for the local suite. Use the [first-boot verification matrix](../docs/self-sufficient-spec.md#release-verification) for the additional database and container work.
+
 - `tests/test_legacy_storage.py`, `tests/test_credentials.py` and `tests/test_xml_env_contract.py` cover layout checks, credential handling and the XML contract.
 - `tests/test_dockerfile_policy.py` — static checks (no Docker). Verifies the
   security invariants in `compose.yaml`, `Dockerfile`, and `rootfs/`: Postgres
@@ -14,23 +16,27 @@ The application suite covers lifecycle and policy. See the [release qualificatio
   GBrain starts, Caddy starts, external health works, Postgres is not
   published, persistent data survives restart, required env is enforced,
   the bundled cert is generated and reused, the mounted brain path behaves,
-  and the worker does not silently fail.
+  the worker follows explicit consent and a reviewed plain import reaches the chosen source. The stop test holds a transaction open, checks a read-only copy of the stopped PostgreSQL control data, and confirms only committed changes survive restart.
 
 ## Run
 
-Static policy tests (no Docker):
+Run the static policy checks without Docker.
 
 ```bash
 python -m pytest tests/test_dockerfile_policy.py
 ```
 
-Docker-backed integration tests (requires Docker + the image build):
+### Isolated container tests
+
+Use the [verified daemon contract](release/README.md#contract-strict-fail-fast) and disposable storage. The integration suite includes the slower digest-pair rehearsal. Check the combined budget for all live services, mounted data, databases, models and backup copies before starting. Confirm the backing storage type, free disk and available host memory. Per-container memory limits cannot bound external copies. Use disk-backed volumes and run history cases serially on constrained hosts. Stop early if headroom approaches the agreed limit. Never use installed data, a host app's Docker socket or a real provider key.
+
+Run the container cases with the verified prerequisites in place.
 
 ```bash
 python -m pytest tests/integration -m integration
 ```
 
-To run against a prebuilt image instead of building:
+To use a prebuilt image, load the expected image and run the following command.
 
 ```bash
 AIO_PYTEST_USE_PREBUILT_IMAGE=true python -m pytest tests/integration -m integration
@@ -40,7 +46,6 @@ AIO_PYTEST_USE_PREBUILT_IMAGE=true python -m pytest tests/integration -m integra
 
 - Integration tests build the image as `gbrain-aio:pytest` unless
   `AIO_PYTEST_USE_PREBUILT_IMAGE=true` is set.
-- The tests use ephemeral Docker volumes and remove the container + volumes
-  after each run. Nothing persists.
+- The tests use disposable Docker volumes, including separate backup and restore volumes. Check for leftover labeled fixtures after an interruption and remove only resources created by that run. The local test image and build cache can persist.
 - `POSTGRES_PASSWORD` and `GBRAIN_ADMIN_BOOTSTRAP_TOKEN` in the test env are
-  throwaway alphanumeric values, never real secrets.
+  freshly generated fixture values. Credentials are passed by environment name. The provider check rejects unavailable readings and records classifications only.

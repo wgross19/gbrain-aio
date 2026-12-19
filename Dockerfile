@@ -1,17 +1,12 @@
-ARG BUN_VERSION=1.4.4
-ARG BUN_DIGEST=sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
+# Pin OCI indexes so each build stage resolves its native Linux binary.
+# See docs/base-images/production-pins.md and tests/test_base_image_pins.py.
+ARG BUN_VERSION=1.4.5
+ARG BUN_DIGEST=sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18
 ARG BUN_IMAGE=oven/bun:${BUN_VERSION}
-ARG CADDY_VERSION=2.10.2
-# Multi-arch index (linux/amd64 + linux/arm64/v8 + armv6/v7, ppc64le, riscv64,
-# s390x). linux/amd64 resolves to the previously pinned single-arch digest
-# d8c17a86..., so amd64 bytes are unchanged; arm64 builds select the native
-# 8dbca352... child instead of reusing amd64 under qemu. Registry evidence:
-# docs/base-images/base-image-pins.json (guarded by tests/test_base_image_pins.py).
-ARG CADDY_DIGEST=sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+ARG CADDY_VERSION=2.11.9
+ARG CADDY_DIGEST=sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ARG CADDY_IMAGE=caddy:${CADDY_VERSION}-alpine
-# Multi-arch index (amd64+arm64v8): the old single-arch amd64 digest broke the
-# arm64 build under qemu (bun arm64 binary vs amd64 debian userspace).
-ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 ARG S6_OVERLAY_VERSION=3.2.1.0
 
 #checkov:skip=CKV_DOCKER_7:base images are digest-pinned, not 'latest'
@@ -20,8 +15,8 @@ FROM rust:1.97-bookworm@sha256:606f3248aa86ce49e0b98d9e0bbffde042adeb18982320f97
 RUN mkdir -p /build && curl -fsSL --retry 3 -o /build/aio.rs https://raw.githubusercontent.com/wgross19/aio-fleet/16dedf7136b0679a5a3ab92052711e7d6119cb81/infra/runtime/aio.rs \
     && printf '%s  %s\n' '5c434350743d229d35ce5cb5e92088e82c26af661d520091e26cf7b75dde93cc' '/build/aio.rs' >/build/checksum \
     && sha256sum -c /build/checksum
-RUN mkdir -p /build && curl -fsSL --retry 3 -o /build/backup.py https://raw.githubusercontent.com/wgross19/aio-fleet/524a4c2a9e55095d701167a012ab40aedd4a7c54/infra/runtime/backup.py \
-    && printf '%s  %s\n' 'e88c3863fe1ef6502c530408d7d7a5f277d1a9b73bb64efd916fbfc6c0b4cc26' '/build/backup.py' >/build/checksum \
+RUN mkdir -p /build && curl -fsSL --retry 3 -o /build/backup.py https://raw.githubusercontent.com/wgross19/aio-fleet/ac0b37cd2a56e56858e422734503bcfbad1cc027/infra/runtime/backup.py \
+    && printf '%s  %s\n' 'de0a7bbb4234d651d9d1aedbc7598605ca267572776ac2a5886dc43d32f215f4' '/build/backup.py' >/build/checksum \
     && sha256sum -c /build/checksum
 RUN AIO_PROFILE=gbrain-aio rustc --edition=2021 -Dwarnings -O -Cstrip=symbols /build/aio.rs -o /build/aio
 
@@ -51,6 +46,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH="/usr/lib/postgresql/17/bin:/usr/local/bin:${PATH}" \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
     S6_CMD_WAIT_FOR_SERVICES_MAXTIME=300000 \
+    S6_SERVICES_GRACETIME=60000 \
     S6_KEEP_ENV=1
 
 USER root
@@ -98,16 +94,26 @@ RUN git clone --filter=blob:none "${GBRAIN_REPO}" /tmp/gbrain-src \
   && cp -a /tmp/gbrain-src/. /opt/gbrain/ \
   && rm -rf /tmp/gbrain-src \
   && bun install --frozen-lockfile \
-  && chown -R gbrain:users /opt/gbrain 
+  && chown -R gbrain:users /opt/gbrain
 
 COPY --from=aio-diagnostics /build/aio /usr/local/bin/aio
 COPY --from=aio-diagnostics /build/backup.py /usr/local/lib/aio-backup.py
-COPY rootfs/ /
-RUN chmod 755 /etc/cont-init.d/* /etc/services.d/*/run /usr/local/bin/* /usr/local/lib/gbrain-aio-lib.sh
+# Copy only application directories. A private checkout can have mode
+# 0700 on its parents and 0600 on modules imported by the service account.
+COPY rootfs/etc/cont-init.d/ /etc/cont-init.d/
+COPY rootfs/etc/services.d/ /etc/services.d/
+COPY rootfs/etc/caddy/ /etc/caddy/
+COPY rootfs/usr/local/bin/ /usr/local/bin/
+COPY rootfs/usr/local/lib/ /usr/local/lib/
+RUN chmod 755 /etc/cont-init.d /etc/cont-init.d/* /etc/services.d /etc/services.d/* \
+    /etc/services.d/*/run /etc/services.d/gbrain-http/finish /etc/caddy \
+    /usr/local/bin/gbrain* /usr/local/lib/gbrain-aio-lib.sh \
+  && chmod 644 /usr/local/lib/gbrain_*.py /etc/caddy/Caddyfile.template \
+    /etc/services.d/postgres/down-signal
 
 EXPOSE 3132
 VOLUME ["/data/aio", "/var/lib/gbrain", "/data/postgres", "/config/caddy"]
 HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=10 \
-  CMD curl -fsS http://127.0.0.1:3131/health || exit 1
+  CMD ["/usr/local/bin/gbrain-health"]
 
 ENTRYPOINT ["/init"]

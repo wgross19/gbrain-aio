@@ -1,0 +1,299 @@
+"""Require the original database and native embedding identity before startup."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+from gbrain_settings import SetupError
+from gbrain_setup import command, home, read, require, save, sql
+
+SCHEMA_ERROR = (
+    "Unsupported GBrain schema. Start the matching image on a separate recovery copy."
+)
+MODEL_ERROR = "Embedding model or dimensions differ. Review the native embedding migration status."
+ACCESS_ERROR = (
+    "Check the original PostgreSQL role, password, database and pgvector installation."
+)
+
+
+def cli(*args, **options):
+    # Run only the two fixed native preflight commands allowed by command().
+    # The interactive launcher remains closed until validation succeeds.
+    return command("bun", "run", "/opt/gbrain/src/cli.ts", *args, **options)
+
+
+def database():
+    # Use the same TCP credentials as the service. A local peer connection
+    # as postgres would not prove the application can authenticate.
+    require(
+        sql("""SELECT pg_get_userbyid(datdba) = current_user
+               AND current_setting('server_encoding') = 'UTF8'
+               AND current_setting('server_version_num')::integer / 10000 = 17
+               AND inet_server_addr() = '127.0.0.1'::inet
+               AND EXISTS (SELECT FROM pg_extension WHERE extname='vector')
+               FROM pg_database WHERE datname = current_database()""") == "t",
+        ACCESS_ERROR,
+    )
+
+
+def check_embedding(config, snapshot, env):
+    """Check saved choices, never compare a legacy install with new template defaults."""
+    model, dims = snapshot.get("model"), snapshot.get("dims")
+    require(
+        not snapshot["in_progress"]
+        and not snapshot["conflict"]
+        and dims
+        and dims == str(snapshot["physical"])
+        and snapshot["physical"] > 0,
+        MODEL_ERROR,
+    )
+    if config.get("embedding_disabled") is True:
+        # --no-embedding retains a native placeholder column. It is not
+        # permission to contact the placeholder provider.
+        require(
+            (
+                not snapshot["has_vectors"]
+                or (
+                    config.get("embedding_model") == model
+                    and config.get("embedding_dimensions") == snapshot["physical"]
+                )
+            )
+            and not env.get("GBRAIN_EMBEDDING_MODEL")
+            and not env.get("GBRAIN_EMBEDDING_DIMENSIONS"),
+            MODEL_ERROR,
+        )
+        return
+    require(
+        model
+        and config.get("embedding_model") == model
+        and config.get("embedding_dimensions") == snapshot["physical"]
+        and (env.get("GBRAIN_EMBEDDING_MODEL") or model) == model
+        and (env.get("GBRAIN_EMBEDDING_DIMENSIONS") or dims) == dims,
+        MODEL_ERROR,
+    )
+
+
+def snapshot():
+    return json.loads(sql("""
+        WITH saved AS (SELECT
+           (SELECT value FROM public.config WHERE key='embedding_model') AS model,
+           (SELECT value FROM public.config WHERE key='embedding_dimensions') AS dims)
+        SELECT json_build_object(
+          'model',model,'dims',dims,
+          'extension',(SELECT extversion FROM pg_extension WHERE extname='vector'),
+          'has_vectors',EXISTS(SELECT FROM public.content_chunks WHERE embedding IS NOT NULL),
+          'in_progress', EXISTS(SELECT FROM public.config WHERE key='embedding_migration.state' AND nullif(value,'') IS NOT NULL),
+          'physical',(SELECT atttypmod FROM pg_attribute WHERE
+            attrelid='public.content_chunks'::regclass AND attname='embedding' AND NOT attisdropped),
+          'conflict',EXISTS(SELECT FROM public.pages WHERE embedding_signature IS NOT NULL
+            AND embedding_signature IS DISTINCT FROM saved.model || ':' || saved.dims)
+            OR EXISTS(SELECT FROM public.content_chunks WHERE embedding IS NOT NULL
+              AND content_chunks.model IS DISTINCT FROM saved.model),
+          'source_paths',COALESCE((SELECT json_agg(local_path ORDER BY id)
+              FROM public.sources WHERE local_path IS NOT NULL), '[]'::json),
+          'needs_mount',EXISTS(SELECT FROM public.sources WHERE local_path IN ('/my-brain','/source/brain')),
+          'needs_legacy',EXISTS(SELECT FROM public.sources WHERE local_path='/my-brain')
+        ) FROM saved
+    """))
+
+
+def validate_sources(paths):
+    # Records can contain absolute names under the original GBrain home.
+    # A complete copy at a different layout can answer SQL and MCP reads
+    # even while its writer still addresses the old directory.
+    message = (
+        "Stored source path is unavailable. Restore the original layout and mounts."
+    )
+    require(isinstance(paths, list), message)
+    seen = set()
+    for raw in paths:
+        require(isinstance(raw, str) and raw, message)
+        path = Path(raw)
+        require(path.is_absolute() and ".." not in path.parts, message)
+        if "/.gbrain/content/" in raw:
+            require(path.is_relative_to(home() / "content"), message)
+        target = path.resolve()
+        require(
+            path.is_dir()
+            and target not in seen
+            and (
+                target == path
+                or (path == Path("/source/brain") and target == Path("/my-brain"))
+            ),
+            message,
+        )
+        seen.add(target)
+
+
+def current_schema():
+    result = sql("SELECT value FROM public.config WHERE key='version'")
+    require(result.isdigit() and int(result) >= 294, SCHEMA_ERROR)
+    return int(result)
+
+
+def release():
+    # Read the installed payload, never a saved environment variable. A
+    # schema number alone cannot distinguish two consecutive GBrain builds.
+    version = Path("/opt/gbrain/VERSION").read_text(encoding="ascii").strip()
+    numbers = version.split(".")
+    require(
+        len(numbers) == 4 and all(piece.isdigit() for piece in numbers), SCHEMA_ERROR
+    )
+    return version
+
+
+def runtime_matches(version):
+    receipt = home() / "aio-runtime.json"
+    return os.path.lexists(receipt) and read(receipt) == {
+        "native": release(),
+        "schema": version,
+    }
+
+
+def record_runtime():
+    # Only after native setup has returned successfully. Replacing a
+    # container on the same release can resume that release's own work.
+    version = current_schema()
+    if not runtime_matches(version):
+        save(home() / "aio-runtime.json", {"native": release(), "schema": version})
+
+
+def require_quiet():
+    # serve --http consumes post-commit effects even with the notifier
+    # and sweeper disabled. Neither a committed request nor a complete
+    # vector count proves that the old writer finished. Keep terminal
+    # failures except for targets the native mirror can re-arm.
+    require(
+        sql("""SELECT NOT EXISTS (
+                   SELECT FROM public.persistence_requests
+                   WHERE state IN ('queued','deferred','running','recovering')
+                       OR recovery IS NOT NULL)
+               AND NOT EXISTS (
+                   SELECT FROM public.persistence_effects
+                   WHERE state IN ('queued','running') OR recovery IS NOT NULL
+                     OR (state='failed' AND kind IN ('git','embedding')
+                         AND NOT (data ? 'settled')
+                         AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb))
+               AND NOT EXISTS (
+                   SELECT FROM public.persistence_topology_changes
+                   WHERE state='recovering' OR recovery IS NOT NULL)
+               AND NOT EXISTS (
+                   SELECT FROM public.persistence_worktree_refreshes
+                   WHERE state NOT IN ('completed','aborted'))
+               AND NOT EXISTS (
+                   SELECT FROM public.persistence_worktrees WHERE state <> 'active')
+               AND NOT EXISTS (SELECT FROM public.page_projection_jobs)""") == "t",
+        "Unfinished native work. Inspect writes, effects and source recovery "
+        "with the matching previous image before upgrading. Do not clear the queues.",
+    )
+
+
+def latest_schema(expected):
+    probe = json.loads(cli("apply-migrations", "--list", "--json", "--require-db"))[
+        "database"
+    ]
+    latest = probe["latest"]
+    require(
+        probe["status"] == "connected"
+        and probe["schemaVer"] == expected
+        and type(latest) is int
+        and latest >= expected,
+        SCHEMA_ERROR,
+    )
+    return latest
+
+
+def sync_parent(path):
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def start_migration(marker, version, latest):
+    # A crash after the version stamp still requires recovery. Never erase a
+    # previous marker or infer that reaching the final version completed it.
+    with marker.open("x", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        json.dump({"from": version, "to": latest}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    sync_parent(marker)
+
+
+def validate():
+    marker = home() / "aio-migration.json"
+    require(
+        not os.path.lexists(marker),
+        "Unfinished schema migration. Restore a verified recovery copy before restarting.",
+    )
+    database()
+    cfg = home() / "config.json"
+    if not os.path.lexists(cfg):
+        require(
+            sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'") == "0",
+            "Existing database without config.json. Restore matching storage.",
+        )
+        return
+    config = read(cfg)
+    require(
+        config.get("engine") == "postgres"
+        and config.get("database_url") == os.environ["GBRAIN_DATABASE_URL"],
+        ACCESS_ERROR,
+    )
+    version = current_schema()
+    original = snapshot()
+    check_embedding(config, original, os.environ)
+    validate_sources(original["source_paths"])
+    require(
+        (not original["needs_mount"] or Path("/source/brain").is_dir())
+        and (not original["needs_legacy"] or Path("/my-brain").is_dir()),
+        "Expected source mount missing. Restore the saved template.",
+    )
+    same_runtime = runtime_matches(version)
+    if not same_runtime:
+        require_quiet()
+    latest = latest_schema(version)
+    if version < latest:
+        if same_runtime:
+            require_quiet()
+        require(version in {294, 331, 343}, SCHEMA_ERROR)
+        start_migration(marker, version, latest)
+        print(
+            f"Applying native GBrain schema migrations from {version} to {latest}.",
+            flush=True,
+        )
+        result = json.loads(cli("init", "--migrate-only", "--json", timeout=7200))
+        require(
+            result.get("status") == "success"
+            and result.get("engine") == "postgres"
+            and result.get("mode") == "migrate-only"
+            and current_schema() == latest
+            and latest_schema(latest) == latest,
+            "Incomplete migration. Keep clients stopped and verify the recovery copy.",
+        )
+        require(
+            config == read(cfg) and snapshot() == original,
+            "Native settings changed during migration.",
+        )
+        database()
+        require_quiet()
+        marker.unlink()
+        sync_parent(marker)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["--record"]:
+            record_runtime()
+        else:
+            require(not sys.argv[1:], SCHEMA_ERROR)
+            validate()
+    except SetupError as error:
+        sys.exit(str(error))
+    except (OSError, ValueError, AttributeError, KeyError, RuntimeError, TypeError):
+        sys.exit(
+            "Existing configuration or database check failed. Verify the matching backup."
+        )

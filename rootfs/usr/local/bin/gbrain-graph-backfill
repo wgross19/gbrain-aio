@@ -18,26 +18,15 @@ MARKER="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain/need-graph-backfill
 DONE="${GBRAIN_HOME:-/var/lib/gbrain}"/.gbrain/graph-backfill.done
 
 if [ ! -f "${MARKER}" ]; then
-  exit 0
+	exit 0
 fi
 
-# --- Fresh-repo detection ----------------------------------------------------
-# A preexisting repo has content pages before any sync; a fresh repo is empty.
-# Used only for the log line; the backfill itself is idempotent either way.
-PAGE_COUNT="$(gbrain_as gbrain stats --json 2>/dev/null | sed -n 's/.*"total_pages":[[:space:]]*\([0-9]*\).*/\1/p' | head -1)"
-case "${PAGE_COUNT}" in
-  ''|0) log "graph backfill: fresh repo (nothing to backfill; still running for safety)" ;;
-  *) log "graph backfill: preexisting repo detected (~${PAGE_COUNT} pages)" ;;
-esac
-
 log "extract links --source db --source-id ${NAME}"
-gbrain_as gbrain extract links --source db --source-id "${NAME}" \
-  || log "warn: link backfill failed"
+gbrain_as gbrain extract links --source db --source-id "${NAME}"
 log "extract timeline --source db --source-id ${NAME}"
-gbrain_as gbrain extract timeline --source db --source-id "${NAME}" \
-  || log "warn: timeline backfill failed"
+gbrain_as gbrain extract timeline --source db --source-id "${NAME}"
 
-rm -f "${MARKER}"
-touch "${DONE}"
-chown gbrain:users "${DONE}" || true
+[[ ! -L ${DONE} && ! -d ${DONE} ]] || exit 1
+gbrain_as install -m 0600 /dev/null "${DONE}"
+gbrain_as rm -f -- "${MARKER}"
 log "graph backfill complete"

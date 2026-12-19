@@ -6,7 +6,7 @@ For an installed container, follow [Updating GBrain](upgrading.md) before pullin
 
 [The package manifest](../.aio-fleet.yml) selects `changelog-version`. A formal [GitHub release](https://github.com/wgross19/gbrain-aio/releases) uses the package version in the [changelog](../CHANGELOG.md), for example `v0.60.764.0-aio.1`. The upstream version alone cannot distinguish wrapper revisions.
 
-The Unraid [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) resolves `dub19/gbrain-aio:latest`. Fleet also targets `ghcr.io/wgross19/gbrain-aio`. Record the actual registry digest, platform (Linux AMD64 and ARM64) and corresponding commit. A moving tag can differ from the most recent GitHub release. Neither a tag name nor a commit on `main` proves which bytes a user is running.
+The Unraid [catalog](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml) resolves `dub19/gbrain-aio:latest`. Fleet also targets `ghcr.io/wgross19/gbrain-aio`. Record the actual registry digest, selected platforms and corresponding commit. Fleet defaults to native Linux AMD64. The two architectures in the schema-v1 manifest describe capability. Preserve [historical ARM64 pins](upgrading.md#arm64-before-updating). New ARM64 publication needs separate approval and native qualification. A moving tag can differ from the most recent GitHub release. Neither a tag name nor a commit on `main` proves which bytes a user is running.
 
 ## How to release
 

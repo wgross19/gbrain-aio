@@ -1,0 +1,8 @@
+#!/bin/bash
+# Called unprivileged by the pinned scheduler. Only inspect this boot's state.
+set -euo pipefail
+[[ ${EUID} != 0 ]] || exit 1
+# shellcheck disable=SC1091
+. /usr/local/lib/gbrain-aio-lib.sh
+load_runtime
+exec /usr/bin/python3 -BEs /usr/local/lib/gbrain_setup.py --check-backup-writer
