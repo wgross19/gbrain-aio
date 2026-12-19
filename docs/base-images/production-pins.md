@@ -1,13 +1,12 @@
 # GBrain runtime image pins
 
 The [Dockerfile](../../Dockerfile) uses these three OCI indexes. The
-[receipt](production-pins.json) records Docker Hub responses from 19 December
-2026. Each row shows the first 12 hexadecimal digits of its SHA-256 digests.
+[receipt](production-pins.json) records Docker Hub responses from 19 December 2026. Each row shows the first 12 hexadecimal digits of its SHA-256 digests.
 
-| Stage | Tag | Index | Linux AMD64 | Linux ARM64 |
-| --- | --- | --- | --- | --- |
-| Bun | [1.4.5](https://hub.docker.com/v2/repositories/oven/bun/tags/1.4.5) | `3aa040e5445e` | `7c8e62d7fb0b` | `ecd90f2f6589` |
-| Caddy | [2.11.9-alpine](https://hub.docker.com/v2/repositories/library/caddy/tags/2.11.9-alpine) | `003a97808e78` | `fc9cbc100585` | `9ee998103a2b` |
+| Stage  | Tag                                                                                       | Index          | Linux AMD64    | Linux ARM64    |
+| ------ | ----------------------------------------------------------------------------------------- | -------------- | -------------- | -------------- |
+| Bun    | [1.4.5](https://hub.docker.com/v2/repositories/oven/bun/tags/1.4.5)                       | `3aa040e5445e` | `7c8e62d7fb0b` | `ecd90f2f6589` |
+| Caddy  | [2.11.9-alpine](https://hub.docker.com/v2/repositories/library/caddy/tags/2.11.9-alpine)  | `003a97808e78` | `fc9cbc100585` | `9ee998103a2b` |
 | Debian | [bookworm-slim](https://hub.docker.com/v2/repositories/library/debian/tags/bookworm-slim) | `8fc23199a669` | `89752e4ca018` | `898b9f95fe67` |
 
 AMD64 is the production target. The ARM64 metadata checks guard against

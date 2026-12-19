@@ -29,11 +29,11 @@ See the [settings guide](docs/customization-guide.md) for alternate models, inde
 
 ## Which source receives my documents?
 
-| Starting point | First setup in this source build |
-| --- | --- |
-| New empty Brain Path | Native `default` writes there. No Git repository is created automatically. |
-| Tracked Git checkout or plain folder with files | [Review and approve the inventory](docs/self-sufficient-spec.md#review-a-plain-folder-before-import) first. Client routes stay closed until approval and restart. GBrain can then register `brain` outside federated search and normalize Markdown. |
-| Existing GBrain database and home | Keep the actual registered ID, user-selected default, grants and embedding identity. [Check writer reservations before container replacement](docs/upgrading.md#check-the-writer-before-removing-the-old-container). An unregistered external folder stays unclaimed. |
+| Starting point                                  | First setup in this source build                                                                                                                                                                                                                                      |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New empty Brain Path                            | Native `default` writes there. No Git repository is created automatically.                                                                                                                                                                                            |
+| Tracked Git checkout or plain folder with files | [Review and approve the inventory](docs/self-sufficient-spec.md#review-a-plain-folder-before-import) first. Client routes stay closed until approval and restart. GBrain can then register `brain` outside federated search and normalize Markdown.                   |
+| Existing GBrain database and home               | Keep the actual registered ID, user-selected default, grants and embedding identity. [Check writer reservations before container replacement](docs/upgrading.md#check-the-writer-before-removing-the-old-container). An unregistered external folder stays unclaimed. |
 
 The host folder name can differ from the source ID. A second source does not change the destination selected by initial setup. The wrapper leaves later choices to you.
 

@@ -29,10 +29,10 @@ The new image allows 60 seconds for services to stop. It asks PostgreSQL for [fa
 
 For an ARM64 installation already running the November build of GBrain 0.60.784.0, the [last verified working ARM64 baseline](https://github.com/wgross19/aio-fleet/actions/runs/49746559480/job/153250983481) has these references.
 
-| Registry | Repository to pin |
-| --- | --- |
-| Docker Hub | `dub19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` |
-| GHCR | `ghcr.io/wgross19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` |
+| Registry   | Repository to pin                                                          |
+| ---------- | -------------------------------------------------------------------------- |
+| Docker Hub | `dub19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086`            |
+| GHCR       | `ghcr.io/wgross19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` |
 
 The multi-platform index on both registries was `sha256:288757c9063cac947b5e2b8c953ad85c80b7055ba9d557734aeafe7a1bae8250`. Its ARM64 manifest was `sha256:b2ee4b25ad067985eb0fde15d4e1eb06f2b38a59302c3d16832bbad565e9c17a`. For immutable recovery use the recorded repository and `@sha256:…` digest with the matching data. Verify the platform and digest before replacing anything. Edit the existing Unraid **Repository** field only after checking that the pin identifies your current bytes.
 
@@ -42,12 +42,12 @@ If you run another working release, pin **your own** image and matching backup. 
 
 These are the engineering baselines for the proposed wrapper. Check the **published release notes** for your exact destination before clicking Update. If your image, schema, mounts or ownership differ from an approved path, keep the current version and test recovery first.
 
-| Starting AMD64 image | Expected native schema | Action |
-| --- | --- | --- |
-| `v0.60.607.0-aio.1` | 294 | **Stop before Update.** Rehearse recovery and [prepare a separate PostgreSQL copy](#older-postgresql-ownership) first. Keep this older build isolated because of the [upstream privacy advisory](https://github.com/garrytan/gbrain/security/advisories/GHSA-w75f-h78f-rh4c). |
-| `v0.60.764.0-aio.1` | 331 | Rehearse the same-layout upgrade on a stopped copy. Keep the original service identities. |
-| November `sha-17b447a07dae69a60b79d58376404eccccb03086` | 343 | Check active storage and original writer reservations, then rehearse the same-layout upgrade. |
-| Other, partial or newer schema | Varies | Preserve the previous image and complete recovery set. Request review of an explicit path. Never force the version number or run an older image on a migrated cluster. |
+| Starting AMD64 image                                    | Expected native schema | Action                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `v0.60.607.0-aio.1`                                     | 294                    | **Stop before Update.** Rehearse recovery and [prepare a separate PostgreSQL copy](#older-postgresql-ownership) first. Keep this older build isolated because of the [upstream privacy advisory](https://github.com/garrytan/gbrain/security/advisories/GHSA-w75f-h78f-rh4c). |
+| `v0.60.764.0-aio.1`                                     | 331                    | Rehearse the same-layout upgrade on a stopped copy. Keep the original service identities.                                                                                                                                                                                     |
+| November `sha-17b447a07dae69a60b79d58376404eccccb03086` | 343                    | Check active storage and original writer reservations, then rehearse the same-layout upgrade.                                                                                                                                                                                 |
+| Other, partial or newer schema                          | Varies                 | Preserve the previous image and complete recovery set. Request review of an explicit path. Never force the version number or run an older image on a migrated cluster.                                                                                                        |
 
 The startup check compares the stored schema with the migrations in the bundled native code. It accepts a matching schema after validation and allows a forward migration only from a reviewed schema. Having the right number alone does not prove that an old release, custom fork, extension or server can upgrade safely.
 
@@ -92,14 +92,14 @@ The wrapper retains saved schedule values. **Automatic background work now requi
 
 ### If setup pauses
 
-| Message or status | Safe response |
-| --- | --- |
-| `awaiting_import` on an established library | Stop. Verify the existing database, home and document mount. The [review and acceptance procedure](self-sufficient-spec.md#review-a-plain-folder-before-import) applies only to deliberate first imports of populated plain or Git folders. |
-| `unregistered_mount` | The current mount has no registered owner. Check where the existing internal pages live. Keep that share unclaimed. An older failed first sync can leave `graph_pending` true. Previously scoped clients may still reach the internal source. Schedules and backup rotation stay paused. |
-| `legacy_import_pending` | Review the original sync and graph work using the matching image and a separate copy. Do not delete markers, accept a new import or run a blanket sync. |
-| `recovery_required` | Check the writer before edits. A copied, missing or conflicting reservation can leave read access available. A successful read cannot prove that writes are safe. |
-| `index_incomplete`, provider wait or model mismatch | Verify the original provider, reachability, exact model and vector width with the [status guide](self-sufficient-spec.md#checking-first-index-progress). Preserve the current index. Do not run re-embedding to clear an upgrade failure. |
-| Unfinished native work or interrupted schema migration | Preserve the failed attempt. Inspect pending work on the previous image with its own data. Never clear the queue, change the recorded schema or delete the migration receipt. |
+| Message or status                                      | Safe response                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `awaiting_import` on an established library            | Stop. Verify the existing database, home and document mount. The [review and acceptance procedure](self-sufficient-spec.md#review-a-plain-folder-before-import) applies only to deliberate first imports of populated plain or Git folders.                                              |
+| `unregistered_mount`                                   | The current mount has no registered owner. Check where the existing internal pages live. Keep that share unclaimed. An older failed first sync can leave `graph_pending` true. Previously scoped clients may still reach the internal source. Schedules and backup rotation stay paused. |
+| `legacy_import_pending`                                | Review the original sync and graph work using the matching image and a separate copy. Do not delete markers, accept a new import or run a blanket sync.                                                                                                                                  |
+| `recovery_required`                                    | Check the writer before edits. A copied, missing or conflicting reservation can leave read access available. A successful read cannot prove that writes are safe.                                                                                                                        |
+| `index_incomplete`, provider wait or model mismatch    | Verify the original provider, reachability, exact model and vector width with the [status guide](self-sufficient-spec.md#checking-first-index-progress). Preserve the current index. Do not run re-embedding to clear an upgrade failure.                                                |
+| Unfinished native work or interrupted schema migration | Preserve the failed attempt. Inspect pending work on the previous image with its own data. Never clear the queue, change the recorded schema or delete the migration receipt.                                                                                                            |
 
 ## Check for unfinished writes
 

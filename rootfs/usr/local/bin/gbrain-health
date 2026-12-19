@@ -5,5 +5,5 @@ set -eu
 # shellcheck disable=SC1091
 . /usr/local/lib/gbrain-aio-lib.sh
 load_runtime
-exec curl -q --noproxy '*' -fsS --max-time 4 --cacert "${CERT_DIR}/ca.pem" \
+exec curl -q --noproxy '*' -fsS --max-time 4 --cacert "${CERT_DIR?}/ca.pem" \
 	https://127.0.0.1:3132/health >/dev/null

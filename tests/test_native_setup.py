@@ -2603,7 +2603,7 @@ def test_scheduled_backup_rechecks_original_writer_without_repairs(
     elif fault == "host":
         host.write_text(json.dumps({"version": 1, "id": "another"}))
     elif fault == "stamp":
-        stamp.write_text(json.dumps(dict(owner, token="unknown")))
+        stamp.write_text(json.dumps(dict(owner, token="unknown")))  # nosec B106
     elif fault == "different_parent":
         parent.write_bytes(saved.read_bytes() + b"\n")
     elif fault == "lost_parent":

@@ -68,19 +68,21 @@ def test_split_and_consolidated_are_never_combined(tmp_path, explicit):
     root = tmp_path / "aio"
     single = single_paths(root)
     split = split_paths(tmp_path)
-    assert storage.layout(root, split, explicit) == (single if explicit else split)
-    assert storage.check_storage(*split) is False
+    assert storage.layout(root, split, explicit) == (
+        single if explicit else split
+    )  # nosec B101
+    assert storage.check_storage(*split) is False  # nosec B101
     populate(split)
-    assert storage.check_storage(*split)
-    assert storage.layout(root, split, False) == split
+    assert storage.check_storage(*split)  # nosec B101
+    assert storage.layout(root, split, False) == split  # nosec B101
     with pytest.raises(storage.StorageError, match="Conflicting"):
         storage.layout(root, split, True)
-    assert not root.exists()
+    assert not root.exists()  # nosec B101
     populate(single)
     before = snapshot(tmp_path)
     with pytest.raises(storage.StorageError, match="Conflicting"):
         storage.layout(root, split, explicit)
-    assert snapshot(tmp_path) == before
+    assert snapshot(tmp_path) == before  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -104,7 +106,7 @@ def test_incomplete_destination_blocks_fallback(tmp_path, partial):
     before = snapshot(tmp_path)
     with pytest.raises(storage.StorageError):
         storage.layout(root, split, False)
-    assert snapshot(tmp_path) == before
+    assert snapshot(tmp_path) == before  # nosec B101
 
 
 def test_unused_anonymous_volume_is_never_migrated(tmp_path):
@@ -114,8 +116,8 @@ def test_unused_anonymous_volume_is_never_migrated(tmp_path):
     (split[1] / ".bun/install/cache/kit").mkdir(parents=True)
     (split[2] / "certs").mkdir(parents=True)
     before = snapshot(tmp_path)
-    assert storage.layout(root, split, False) == single_paths(root)
-    assert snapshot(tmp_path) == before
+    assert storage.layout(root, split, False) == single_paths(root)  # nosec B101
+    assert snapshot(tmp_path) == before  # nosec B101
     (split[1] / ".gbrain").mkdir()
     with pytest.raises(storage.StorageError, match="Conflicting"):
         storage.layout(root, split, False)
@@ -126,9 +128,9 @@ def test_only_exact_debian_skeleton_is_empty(tmp_path):
     for folder in (home, skeleton):
         folder.mkdir()
         (folder / ".bashrc").write_text("original")
-    assert not storage.home_state(home, skeleton)
+    assert not storage.home_state(home, skeleton)  # nosec B101
     (home / ".bashrc").write_text("personal")
-    assert storage.home_state(home, skeleton)
+    assert storage.home_state(home, skeleton)  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -161,7 +163,7 @@ def test_partial_or_redirected_installation(tmp_path, damaged, kind):
     before = snapshot(tmp_path)
     with pytest.raises(storage.StorageError):
         storage.check_storage(*paths)
-    assert snapshot(tmp_path) == before
+    assert snapshot(tmp_path) == before  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -173,7 +175,7 @@ def test_orphaned_data_cannot_initialize(tmp_path, filename):
     path.write_bytes(b"original")
     with pytest.raises(storage.StorageError):
         storage.check_storage(*split_paths(tmp_path))
-    assert path.read_bytes() == b"original"
+    assert path.read_bytes() == b"original"  # nosec B101
 
 
 @pytest.mark.parametrize("folder", ("pg_tblspc", "pg_wal", "base"))
@@ -208,7 +210,7 @@ def test_postgres_major_and_interrupted_first_setup(tmp_path):
     with pytest.raises(storage.StorageError, match="Missing configuration"):
         storage.check_storage(*paths)
     journal.write_text('{"phase":"starting"}')
-    assert storage.check_storage(*paths)
+    assert storage.check_storage(*paths)  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -237,8 +239,8 @@ def test_exact_certificate_sans(tmp_path, monkeypatch):
             "CERT_EXTRA_IPS": "2001:db8::1",
         }
     )
-    assert "DNS:host.example" in names
-    assert "IP:2001:db8::1" in names
+    assert "DNS:host.example" in names  # nosec B101
+    assert "IP:2001:db8::1" in names  # nosec B101
     monkeypatch.setattr(storage.ssl, "SSLContext", Mock())
     native = "subjectAltName:\n" + ", ".join(sorted(names)).replace(
         "IP:", "IP Address:"
@@ -390,7 +392,7 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
     def latest(_):
         assert (
             error != "queue"
-        ), "Do not start the native CLI before checking outstanding work"
+        ), "Do not start the native CLI before checking outstanding work"  # nosec B101
         return 354
 
     monkeypatch.setattr(schema, "latest_schema", latest)
@@ -403,10 +405,10 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
     monkeypatch.setattr(schema, "snapshot", snapshot_db)
 
     def migrate(*args, **kwargs):
-        assert args == ("init", "--migrate-only", "--json")
+        assert args == ("init", "--migrate-only", "--json")  # nosec B101
         marker = schema.home() / "aio-migration.json"
-        assert json.loads(marker.read_text()) == {"from": 331, "to": 354}
-        assert marker.stat().st_mode & 0o777 == 0o600
+        assert json.loads(marker.read_text()) == {"from": 331, "to": 354}  # nosec B101
+        assert marker.stat().st_mode & 0o777 == 0o600  # nosec B101
         state["calls"] += 1
         if error != "partial":
             state["version"] = 354
@@ -427,14 +429,14 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
             schema.validate()
     marker = schema.home() / "aio-migration.json"
     if error in ("partial", "report", "changed", "queue_after"):
-        assert marker.exists()
+        assert marker.exists()  # nosec B101
         with pytest.raises(schema.SetupError, match="Unfinished"):
             schema.validate()
     else:
-        assert not marker.exists()
+        assert not marker.exists()  # nosec B101
     assert state["calls"] == (
         0 if error in ("authentication", "url", "model", "unknown", "queue") else 1
-    )
+    )  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -502,7 +504,7 @@ def test_reject_non_origin_override(key, value):
 def test_origin_precedence_and_port(monkeypatch):
     env = {"GBRAIN_LAN_BIND": "192.0.2.17", "GBRAIN_HTTP_PORT": "9443"}
     monkeypatch.setattr(Path, "is_socket", lambda _: False)
-    assert storage.network(env) == ("https://192.0.2.17:9443", "", "")
+    assert storage.network(env) == ("https://192.0.2.17:9443", "", "")  # nosec B101
     with pytest.raises(storage.StorageError, match="unavailable"):
         storage.network({**env, "TS_PUBLIC_URL": "auto"})
     monkeypatch.setattr(Path, "is_socket", lambda _: True)
@@ -510,22 +512,26 @@ def test_origin_precedence_and_port(monkeypatch):
     monkeypatch.setattr(storage, "tailnet_identity", discovery)
     assert (
         storage.network({**env, "TS_PUBLIC_URL": "off"})[0] == "https://192.0.2.17:9443"
-    )
+    )  # nosec B101
     assert (
         storage.network({**env, "TS_PUBLIC_URL": "https://[2001:db8::8]:4443"})[0]
         == "https://[2001:db8::8]:4443"
-    )
+    )  # nosec B101
     proxy = "https://private.example:9443"
     assert storage.network(
         {**env, "GBRAIN_PUBLIC_URL": proxy, "TS_PUBLIC_URL": "auto"}
-    ) == (proxy, "", "")
+    ) == (
+        proxy,
+        "",
+        "",
+    )  # nosec B101
     discovery.assert_not_called()
     for policy in ("", "auto"):
         assert storage.network({**env, "TS_PUBLIC_URL": policy}) == (
             "https://local.test:9443",
             "local.test",
             "100.64.0.12",
-        )
+        )  # nosec B101
 
 
 def test_magicdns_uses_only_local_fields(monkeypatch, tmp_path):
@@ -542,9 +548,13 @@ def test_magicdns_uses_only_local_fields(monkeypatch, tmp_path):
     run = Mock(return_value=response)
     monkeypatch.setattr(storage.subprocess, "run", run)
     sock = tmp_path / "tailscale.sock"
-    assert storage.tailnet_identity(sock) == ("home.test", "100.64.1.1")
-    assert run.call_args.args[0][1:] == ["--socket=" + str(sock), "status", "--json"]
-    assert run.call_args.kwargs["env"] == {"PATH": "/usr/bin:/bin"}
+    assert storage.tailnet_identity(sock) == ("home.test", "100.64.1.1")  # nosec B101
+    assert run.call_args.args[0][1:] == [
+        "--socket=" + str(sock),
+        "status",
+        "--json",
+    ]  # nosec B101
+    assert run.call_args.kwargs["env"] == {"PATH": "/usr/bin:/bin"}  # nosec B101
     data.pop("Self")
     response.stdout = json.dumps(data).encode()
     monkeypatch.setattr(storage.time, "monotonic", Mock(side_effect=[0, 0, 31]))
@@ -644,7 +654,7 @@ def test_pending_native_work(monkeypatch, answer):
             "persistence_worktrees",
             "page_projection_jobs",
         ):
-            assert "public." + table in query
+            assert "public." + table in query  # nosec B101
         for marker in (
             "deferred",
             "queued",
@@ -653,8 +663,8 @@ def test_pending_native_work(monkeypatch, answer):
             "withdrawal_mirror_failed",
             "recovery IS NOT NULL",
         ):
-            assert marker in query
-        assert query.lstrip().startswith("SELECT") and ";" not in query
+            assert marker in query  # nosec B101
+        assert query.lstrip().startswith("SELECT") and ";" not in query  # nosec B101
         return answer
 
     monkeypatch.setattr(schema, "sql", inspect)
@@ -670,20 +680,20 @@ def test_record_uses_both_native_release_and_schema(monkeypatch, tmp_path):
     monkeypatch.setattr(schema, "home", lambda: tmp_path)
     monkeypatch.setattr(schema, "current_schema", lambda: 343)
     monkeypatch.setattr(schema, "release", lambda: "0.60.784.0")
-    assert not schema.runtime_matches(343)
+    assert not schema.runtime_matches(343)  # nosec B101
     schema.record_runtime()
     original = receipt.stat()
-    assert schema.runtime_matches(343) and not schema.runtime_matches(331)
-    assert original.st_mode & 0o777 == 0o600
+    assert schema.runtime_matches(343) and not schema.runtime_matches(331)  # nosec B101
+    assert original.st_mode & 0o777 == 0o600  # nosec B101
     schema.record_runtime()
-    assert receipt.stat().st_ino == original.st_ino
+    assert receipt.stat().st_ino == original.st_ino  # nosec B101
     monkeypatch.setattr(schema, "release", lambda: "0.60.785.0")
-    assert not schema.runtime_matches(343)
+    assert not schema.runtime_matches(343)  # nosec B101
     receipt.unlink()
     receipt.symlink_to(tmp_path / "missing")
     with pytest.raises(schema.SetupError):
         schema.record_runtime()
-    assert receipt.is_symlink() and not (tmp_path / "missing").exists()
+    assert receipt.is_symlink() and not (tmp_path / "missing").exists()  # nosec B101
 
 
 @pytest.mark.parametrize(

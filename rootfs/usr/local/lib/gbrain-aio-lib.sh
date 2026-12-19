@@ -13,7 +13,7 @@ load_runtime() {
 	local key
 	unset BRAIN_GIT_PUSH_URL BRAIN_GIT_PUSH_TOKEN
 	# Block inherited libpq host, service, option and credential overrides.
-	for key in "${!PG@}"; do unset "$key"; done
+	for key in "${!PG@}"; do unset "${key}"; done
 	[[ -f /run/gbrain-aio-bootstrap-ready ]] || return 1
 	set -a
 	# shellcheck disable=SC1090,SC1091

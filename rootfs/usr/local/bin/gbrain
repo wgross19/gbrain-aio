@@ -9,7 +9,7 @@ if [[ ! -f /run/gbrain-aio-schema-ready ]]; then
 		exit 69
 	fi
 fi
-for key in "${!PG@}"; do unset "$key"; done
+for key in "${!PG@}"; do unset "${key}"; done
 if [[ -f /run/gbrain-aio-bootstrap-ready ]]; then
 	set -a
 	if [[ ${EUID} == 0 ]]; then
@@ -20,7 +20,7 @@ if [[ -f /run/gbrain-aio-bootstrap-ready ]]; then
 		. /run/gbrain-aio-cli.env
 	fi
 	set +a
-	export HOME="${GBRAIN_HOME}"
+	export HOME="${GBRAIN_HOME?}"
 fi
 unset BRAIN_GIT_PUSH_URL BRAIN_GIT_PUSH_TOKEN
 if [[ ! -f /run/gbrain-aio/scheduled || ! -f /run/gbrain-aio/verified ]]; then
