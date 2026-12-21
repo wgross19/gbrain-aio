@@ -930,7 +930,7 @@ def pending_import():
     )
 
 
-def legacy_graph_files(mount):
+def legacy_graph_files(mount, *, owned=False):
     """Fingerprint the old graph hold without opening a document or changing a marker."""
     reason = "Unverified legacy graph state."
     target = mount.resolve(strict=True)
@@ -960,7 +960,10 @@ def legacy_graph_files(mount):
         ),
         reason,
     )
-    require_unowned(target)
+    if owned:
+        require(target == HISTORIC and standalone_git(target), reason)
+    else:
+        require_unowned(target)
     git = target / ".git"
     require(
         not os.path.lexists(git) or (git.is_dir() and os.access(git, os.X_OK)),
@@ -998,6 +1001,85 @@ def legacy_graph_files(mount):
     return target, info.st_dev, info.st_ino, result
 
 
+# Both historical paths require a scoped client and the failed wrong-source job.
+# Only a fact job tied to a committed write on this incarnation can stay queued.
+LEGACY_CLIENT = """
+    SELECT EXISTS (SELECT FROM public.oauth_clients
+      WHERE source_id=:'target' AND source_grant IS NULL
+        AND federated_read=ARRAY[:'target']::text[]
+        AND deleted_at IS NULL AND nullif(client_secret_hash, '') IS NOT NULL
+        AND 'client_credentials'=ANY(grant_types)
+        AND 'read'=ANY(string_to_array(scope, ' '))
+        AND (coalesce(client_secret_expires_at,0)=0
+             OR client_secret_expires_at>extract(epoch FROM now())))
+    AND EXISTS (SELECT FROM public.minion_jobs
+      WHERE name='sync' AND status='dead' AND data->>'sourceId'='brain'
+        AND idempotency_key='first-boot-sync:brain')
+    AND NOT EXISTS (SELECT FROM public.minion_jobs j
+      WHERE j.status NOT IN ('completed','failed','cancelled','dead')
+        AND (j.name='facts-absorb' AND j.status IN ('delayed','waiting')
+          AND j.queue='default' AND j.data->>'sourceId'=:'target'
+          AND j.data->>'source'='mcp:put_page'
+          AND EXISTS (
+            SELECT FROM public.persistence_requests r
+            JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
+            WHERE r.id=(j.data->>'persistence_request_id')::uuid
+              AND r.source_id=:'target' AND r.state='committed'
+              AND j.data->>'slug'=r.slug
+              AND j.idempotency_key='facts-absorb:write:' || r.id::text
+              AND r.recovery IS NULL)) IS NOT TRUE)
+"""
+
+
+def legacy_scoped_access(rows, mount, source, writer_path):
+    """Allow existing clients only on the original private historical checkout."""
+    from gbrain_schema import require_quiet
+
+    try:
+        if (
+            source != "my-brain"
+            or writer_path != str(HISTORIC)
+            or sorted(r["id"] for r in rows)
+            not in (["default", source], ["conversations", "default", source])
+            or not internal_only([r for r in rows if r["id"] == "default"])
+            or any(
+                r["archived"] is not False
+                or r["mirror_read_only"] is not False
+                or (r["id"] == "conversations" and r["local_path"] is not None)
+                or (r["id"] == source and r["local_path"] != writer_path)
+                for r in rows
+            )
+        ):
+            return False
+        original = legacy_graph_files(mount, owned=True)
+        receipt, _ = private_record(RUN / BACKUP_PROOF)
+        require_quiet()
+        evidence = sql(
+            LEGACY_CLIENT
+            + """
+            AND EXISTS (SELECT FROM public.sources
+              WHERE id=:'target' AND config->'federated'='false'::jsonb)
+            AND EXISTS (SELECT FROM public.pages
+              WHERE source_id=:'target' AND deleted_at IS NULL)
+            AND NOT EXISTS (SELECT FROM public.sources
+              WHERE id NOT IN ('default','conversations',:'target'))
+            AND (SELECT count(*) FROM public.minion_jobs WHERE name='sync')=1
+            AND NOT EXISTS (SELECT FROM public.config
+              WHERE key='sources.default' AND value NOT IN ('','default',:'target'))
+            """,
+            target=source,
+        )
+        current = json.loads(sql(BACKUP_BINDING, source=source))
+        return (
+            evidence == "t"
+            and current["source_id"] == source
+            and receipt == backup_snapshot(mount, HISTORIC, current)
+            and original == legacy_graph_files(mount, owned=True)
+        )
+    except (OSError, SetupError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def legacy_graph_only(rows, mount):
     """Keep existing clients on an internal brain after a failed historical sync.
 
@@ -1018,37 +1100,14 @@ def legacy_graph_only(rows, mount):
         ):
             return False
         internal = next(r["local_path"] for r in rows if r["id"] == "default")
-        # An ordinary MCP edit queues fact extraction even with workers off.
-        # Only recognize work tied to a completed write on this incarnation.
-        # Leave it paused. Missing provenance must fail closed, including NULL.
-        evidence = sql("""
-                SELECT EXISTS (SELECT FROM public.oauth_clients
-                  WHERE source_id='default' AND source_grant IS NULL
-                    AND federated_read=ARRAY['default']::text[]
-                    AND deleted_at IS NULL AND nullif(client_secret_hash, '') IS NOT NULL
-                    AND 'client_credentials'=ANY(grant_types)
-                    AND 'read'=ANY(string_to_array(scope, ' '))
-                    AND (coalesce(client_secret_expires_at,0)=0
-                         OR client_secret_expires_at>extract(epoch FROM now())))
-                AND EXISTS (SELECT FROM public.minion_jobs
-                  WHERE name='sync' AND status='dead' AND data->>'sourceId'='brain'
-                    AND idempotency_key='first-boot-sync:brain')
-                AND NOT EXISTS (SELECT FROM public.minion_jobs j
-                  WHERE j.status NOT IN ('completed','failed','cancelled','dead')
-                    AND (j.name='facts-absorb' AND j.status IN ('delayed','waiting')
-                      AND j.queue='default' AND j.data->>'sourceId'='default'
-                      AND j.data->>'source'='mcp:put_page'
-                      AND EXISTS (
-                        SELECT FROM public.persistence_requests r
-                        JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
-                        WHERE r.id=(j.data->>'persistence_request_id')::uuid
-                          AND r.source_id='default' AND r.state='committed'
-                          AND j.data->>'slug'=r.slug
-                          AND j.idempotency_key='facts-absorb:write:' || r.id::text
-                          AND r.recovery IS NULL)) IS NOT TRUE)
+        evidence = sql(
+            LEGACY_CLIENT
+            + """
                 AND NOT EXISTS (SELECT FROM public.config
                   WHERE key='sources.default' AND value NOT IN ('','default'))
-            """)
+            """,
+            target="default",
+        )
         return (
             evidence == "t"
             and bool(internal)
@@ -1174,10 +1233,13 @@ def boot(mount, run):
             )
             return
     if legacy_pending:
-        save(
-            home() / "aio-status.json",
-            {"state": "legacy_import_pending", "source": source},
-        )
+        status = {"state": "legacy_import_pending", "source": source}
+        if state is None and legacy_scoped_access(rows, mount, source, writer_path):
+            status["scoped_access"] = True
+        save(home() / "aio-status.json", status)
+        if status.get("scoped_access"):
+            # Keep every durable marker. No first index, scheduler or rotation.
+            (run / "awaiting-import").unlink()
         print(
             "Legacy import paused. Review pending sync and graph work before restarting.",
             file=sys.stderr,

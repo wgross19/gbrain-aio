@@ -1424,11 +1424,13 @@ def internal_graph(brain, monkeypatch):
         )  # nosec B101
         return json.dumps(writer)
 
-    def sql(query):
+    def sql(query, **kwargs):
         if query == "SELECT to_regclass('public.sources') IS NOT NULL":
             return "t"
         if "SELECT COALESCE(json_agg(id)" in query:
             return "[]"
+        assert kwargs == {"target": "default"}  # nosec B101
+        query = query.replace(":'target'", "'default'")
         assert query.strip().startswith("SELECT EXISTS")  # nosec B101
         for condition in (
             "source_id='default'",
