@@ -6,7 +6,7 @@ import secrets
 import pytest
 
 from tests.test_legacy_storage import schema
-from tests.test_native_setup import brain, internal_graph, setup  # noqa: F401  (pytest fixtures)
+from tests.test_native_setup import brain, internal_graph, setup  # noqa: F401
 
 
 @pytest.fixture()
@@ -47,7 +47,13 @@ def legacy(request, monkeypatch):
     def cli(*args):
         if args == ("sources", "list", "--json"):
             return json.dumps({"sources": rows})
-        assert args == ("sources", "writer", "status", "my-brain", "--json")  # nosec B101
+        assert args == (
+            "sources",
+            "writer",
+            "status",
+            "my-brain",
+            "--json",
+        )  # nosec B101
         return json.dumps(writer)
 
     def sql(query, **kwargs):
@@ -70,8 +76,12 @@ def legacy(request, monkeypatch):
             return "[]"
         assert kwargs == {"target": "my-brain"}  # nosec B101
         assert "config->'federated'='false'::jsonb" in query  # nosec B101
-        assert "FROM public.pages" in query and "deleted_at IS NULL" in query  # nosec B101
-        assert "first-boot-sync:brain" in query and "oauth_clients" in query  # nosec B101
+        assert (
+            "FROM public.pages" in query and "deleted_at IS NULL" in query
+        )  # nosec B101
+        assert (
+            "first-boot-sync:brain" in query and "oauth_clients" in query
+        )  # nosec B101
         if "change" in evidence:
             evidence["change"]()
         return evidence["result"]

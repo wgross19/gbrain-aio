@@ -1029,6 +1029,21 @@ LEGACY_CLIENT = """
               AND j.idempotency_key='facts-absorb:write:' || r.id::text
               AND r.recovery IS NULL)) IS NOT TRUE)
 """
+LEGACY_PRIVATE = """
+            AND EXISTS (SELECT FROM public.sources
+              WHERE id=:'target' AND config->'federated'='false'::jsonb)
+            AND EXISTS (SELECT FROM public.pages
+              WHERE source_id=:'target' AND deleted_at IS NULL)
+            AND NOT EXISTS (SELECT FROM public.sources
+              WHERE id NOT IN ('default','conversations',:'target'))
+            AND (SELECT count(*) FROM public.minion_jobs WHERE name='sync')=1
+            AND NOT EXISTS (SELECT FROM public.config
+              WHERE key='sources.default' AND value NOT IN ('','default',:'target'))
+            """
+LEGACY_INTERNAL = """
+                AND NOT EXISTS (SELECT FROM public.config
+                  WHERE key='sources.default' AND value NOT IN ('','default'))
+            """
 
 
 def legacy_scoped_access(rows, mount, source, writer_path):
@@ -1055,18 +1070,7 @@ def legacy_scoped_access(rows, mount, source, writer_path):
         receipt, _ = private_record(RUN / BACKUP_PROOF)
         require_quiet()
         evidence = sql(
-            LEGACY_CLIENT
-            + """
-            AND EXISTS (SELECT FROM public.sources
-              WHERE id=:'target' AND config->'federated'='false'::jsonb)
-            AND EXISTS (SELECT FROM public.pages
-              WHERE source_id=:'target' AND deleted_at IS NULL)
-            AND NOT EXISTS (SELECT FROM public.sources
-              WHERE id NOT IN ('default','conversations',:'target'))
-            AND (SELECT count(*) FROM public.minion_jobs WHERE name='sync')=1
-            AND NOT EXISTS (SELECT FROM public.config
-              WHERE key='sources.default' AND value NOT IN ('','default',:'target'))
-            """,
+            LEGACY_CLIENT + LEGACY_PRIVATE,
             target=source,
         )
         current = json.loads(sql(BACKUP_BINDING, source=source))
@@ -1101,11 +1105,7 @@ def legacy_graph_only(rows, mount):
             return False
         internal = next(r["local_path"] for r in rows if r["id"] == "default")
         evidence = sql(
-            LEGACY_CLIENT
-            + """
-                AND NOT EXISTS (SELECT FROM public.config
-                  WHERE key='sources.default' AND value NOT IN ('','default'))
-            """,
+            LEGACY_CLIENT + LEGACY_INTERNAL,
             target="default",
         )
         return (
