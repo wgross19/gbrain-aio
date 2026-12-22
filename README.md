@@ -4,7 +4,7 @@ Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and 
 
 **Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version. If your saved template includes `SOURCE_NAME` or `/my-brain`, [check the registered source](docs/upgrading.md#early-source-names) before changing any mappings.
 
-In the source build, an older private `my-brain` checkout may regain authenticated access while `legacy_import_pending` remains visible. Check [what stays paused](docs/upgrading.md#historical-import-hold) before relying on scheduled backups.
+In the source build, an older private `my-brain` checkout may regain authenticated access while `legacy_import_pending` remains visible. Check [what stays paused](docs/upgrading.md#historical-import-hold) before relying on scheduled backups. Before restarting after an edit, stop new writes and [check that native work has finished](docs/upgrading.md#check-for-unfinished-writes). The source build can briefly hold client requests while GBrain finishes a committed edit. [Check the recovery limits](docs/upgrading.md#historical-import-hold) if requests still return HTTP 503.
 
 **New installation?** Use the [published Community Applications listing](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml). The [source template](gbrain-aio.xml) contains changes that can precede distribution. The published listing currently requires a password.
 

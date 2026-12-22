@@ -32,7 +32,8 @@ def database():
                AND current_setting('server_version_num')::integer / 10000 = 17
                AND inet_server_addr() = '127.0.0.1'::inet
                AND EXISTS (SELECT FROM pg_extension WHERE extname='vector')
-               FROM pg_database WHERE datname = current_database()""") == "t",
+               FROM pg_database WHERE datname = current_database()""")
+        == "t",
         ACCESS_ERROR,
     )
 
@@ -75,7 +76,8 @@ def check_embedding(config, snapshot, env):
 
 
 def snapshot():
-    return json.loads(sql("""
+    return json.loads(
+        sql("""
         WITH saved AS (SELECT
            (SELECT value FROM public.config WHERE key='embedding_model') AS model,
            (SELECT value FROM public.config WHERE key='embedding_dimensions') AS dims)
@@ -95,7 +97,8 @@ def snapshot():
           'needs_mount',EXISTS(SELECT FROM public.sources WHERE local_path IN ('/my-brain','/source/brain')),
           'needs_legacy',EXISTS(SELECT FROM public.sources WHERE local_path='/my-brain')
         ) FROM saved
-    """))
+    """)
+    )
 
 
 def validate_sources(paths):
@@ -159,22 +162,10 @@ def record_runtime():
         save(home() / "aio-runtime.json", {"native": release(), "schema": version})
 
 
-def require_quiet():
-    # serve --http consumes post-commit effects even with the notifier
-    # and sweeper disabled. Neither a committed request nor a complete
-    # vector count proves that the old writer finished. Keep terminal
-    # failures except for targets the native mirror can re-arm.
-    require(
-        sql("""SELECT NOT EXISTS (
+QUIET_OTHER = """NOT EXISTS (
                    SELECT FROM public.persistence_requests
                    WHERE state IN ('queued','deferred','running','recovering')
                        OR recovery IS NOT NULL)
-               AND NOT EXISTS (
-                   SELECT FROM public.persistence_effects
-                   WHERE state IN ('queued','running') OR recovery IS NOT NULL
-                     OR (state='failed' AND kind IN ('git','embedding')
-                         AND NOT (data ? 'settled')
-                         AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb))
                AND NOT EXISTS (
                    SELECT FROM public.persistence_topology_changes
                    WHERE state='recovering' OR recovery IS NOT NULL)
@@ -183,10 +174,33 @@ def require_quiet():
                    WHERE state NOT IN ('completed','aborted'))
                AND NOT EXISTS (
                    SELECT FROM public.persistence_worktrees WHERE state <> 'active')
-               AND NOT EXISTS (SELECT FROM public.page_projection_jobs)""") == "t",
-        "Unfinished native work. Inspect writes, effects and source recovery "
-        "with the matching previous image before upgrading. Do not clear the queues.",
+               AND NOT EXISTS (SELECT FROM public.page_projection_jobs)"""
+OPEN_EFFECT = """state IN ('queued','running') OR recovery IS NOT NULL
+                     OR (state='failed' AND kind IN ('git','embedding')
+                         AND NOT (data ? 'settled')
+                         AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb)"""
+
+
+class UnfinishedWork(SetupError):
+    """The database confirmed that native work remains outstanding."""
+
+
+def require_quiet():
+    # serve --http consumes post-commit effects even with the notifier
+    # and sweeper disabled. Neither a committed request nor a complete
+    # vector count proves that the old writer finished. Keep terminal
+    # failures except for targets the native mirror can re-arm.
+    quiet = sql(
+        "SELECT " + QUIET_OTHER + " AND NOT EXISTS ("
+        "SELECT FROM public.persistence_effects WHERE " + OPEN_EFFECT + ")"
     )
+    reason = (
+        "Unfinished native work. Inspect writes, effects and source recovery "
+        "with the matching previous image before upgrading. Do not clear the queues."
+    )
+    if quiet == "f":
+        raise UnfinishedWork(reason)
+    require(quiet == "t", reason)
 
 
 def latest_schema(expected):

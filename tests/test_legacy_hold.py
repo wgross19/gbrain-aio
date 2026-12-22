@@ -76,12 +76,8 @@ def legacy(request, monkeypatch):
             return "[]"
         assert kwargs == {"target": "my-brain"}  # nosec B101
         assert "config->'federated'='false'::jsonb" in query  # nosec B101
-        assert (
-            "FROM public.pages" in query and "deleted_at IS NULL" in query
-        )  # nosec B101
-        assert (
-            "first-boot-sync:brain" in query and "oauth_clients" in query
-        )  # nosec B101
+        assert "FROM public.pages" in query and "deleted_at IS NULL" in query  # nosec B101
+        assert "first-boot-sync:brain" in query and "oauth_clients" in query  # nosec B101
         if "change" in evidence:
             evidence["change"]()
         return evidence["result"]
@@ -230,3 +226,235 @@ def test_legacy_hold_retained(legacy, fault):
         (run / name).exists()
         for name in ("ready", "source", "path", "verified", "scheduled")
     )  # nosec B101
+
+
+@pytest.mark.parametrize("grants", ["t", "f"])
+def test_post_edit_hold_requires_fresh_proof(legacy, capsys, grants):
+    _, run, _, _, evidence = legacy
+    status = setup.home() / "aio-status.json"
+    hold = run / "awaiting-import"
+    setup.main()
+    assert setup.read(status)["scoped_access"] is True  # nosec B101
+    capsys.readouterr()
+
+    # The write committed but the native Git and link effects are still running.
+    evidence["quiet"] = "f"
+    setup.main()
+    warning = capsys.readouterr().err
+    assert "Unfinished native work blocked client access" in warning  # nosec B101
+    assert "isolated copy" in warning  # nosec B101
+    evidence.update(quiet="t", result=grants)
+    schema.require_quiet()
+    assert hold.exists() and "scoped_access" not in setup.read(status)  # nosec B101
+
+    # Only a new startup with the original grants can restore access.
+    setup.main()
+    assert hold.exists() == (grants == "f")  # nosec B101
+    assert bool(setup.read(status).get("scoped_access")) == (grants == "t")  # nosec B101
+    assert setup.pending_import() and not (run / "scheduled").exists()  # nosec B101
+
+
+@pytest.mark.parametrize("value", ["", "t\nf", None])
+def test_unknown_native_state_stays_closed(legacy, capsys, monkeypatch, value):
+    _, run, _, _, _ = legacy
+
+    def query(_):
+        if value is None:
+            raise setup.SetupError("private database detail")
+        return value
+
+    monkeypatch.setattr(schema, "sql", query)
+    setup.main()
+    assert (run / "awaiting-import").exists()  # nosec B101
+    message = capsys.readouterr().err
+    assert "blocked client access" not in message  # nosec B101
+    assert "private database detail" not in message  # nosec B101
+
+
+@pytest.fixture()
+def pending(legacy, monkeypatch):
+    import time
+
+    _, _, _, _, evidence = legacy
+    monkeypatch.setenv("GBRAIN_DATABASE_URL", "postgres://fixture")
+    setup.save(
+        setup.home() / "config.json",
+        {"engine": "postgres", "database_url": "postgres://fixture"},
+    )
+    monkeypatch.setattr(schema, "current_schema", lambda: 358)
+    monkeypatch.setattr(schema, "runtime_matches", lambda v: v == 358)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    old = setup.sql
+
+    def query(statement, **kw):
+        if statement == setup.GRANTS:
+            return evidence.get("grants", "a" * 64)
+        if "WITH pending" in statement:
+            assert (
+                "r.state='committed'" in statement
+                and "e.kind IN ('git','links')" in statement
+            )  # nosec B101
+            assert schema.QUIET_OTHER in statement and schema.OPEN_EFFECT in statement  # nosec B101
+            return evidence.get(
+                "work", json.dumps([[1, "r", "git"], [2, "r", "links"]])
+            )
+        if "json_array_elements_text" in statement:
+            assert kw["ids"] == "[1, 2]"  # nosec B101
+            return evidence.get(
+                "done", json.dumps([[1, "r", "git"], [2, "r", "links"]])
+            )
+        return old(statement, **kw)
+
+    monkeypatch.setattr(setup, "sql", query)
+    evidence["quiet"] = "f"
+    return legacy
+
+
+def test_resume_postcommit(pending, monkeypatch):
+    _, run, _, _, _ = pending
+    setup.main()
+    assert (run / setup.RETRY).is_file()  # nosec B101
+    assert (run / "awaiting-import").is_file()  # nosec B101
+    reads = iter(["t", "f", "t", "t", "t", "t"])
+    monkeypatch.setattr(schema, "sql", lambda _: next(reads))
+    setup.retry_legacy()
+    assert list(reads) == []  # nosec B101
+    assert setup.read(setup.home() / "aio-status.json")["scoped_access"]  # nosec B101
+    assert setup.pending_import()  # nosec B101
+    assert not any(
+        (run / name).exists()
+        for name in (setup.RETRY, "verified", "ready", "scheduled", "awaiting-import")
+    )  # nosec B101
+    with pytest.raises((setup.SetupError, OSError)):
+        setup.retry_legacy()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "never",
+        "unknown",
+        "revoked",
+        "changed",
+        "missing",
+        "writer",
+        "owner",
+        "graph",
+        "other",
+        "scheduled",
+        "journal",
+        "status",
+        "config",
+        "parent",
+        "receipt",
+        "race",
+    ],
+)
+def test_no_unsafe_resume(pending, fault):
+    root, run, rows, binding, evidence = pending
+    setup.main()
+    assert (run / setup.RETRY).exists()  # nosec B101
+    evidence["quiet"] = "t"
+    if fault == "never":
+        evidence["quiet"] = "f"
+    elif fault == "unknown":
+        evidence["quiet"] = ""
+    elif fault == "revoked":
+        evidence["result"] = "f"
+    elif fault == "changed":
+        evidence["grants"] = "b" * 64
+    elif fault == "missing":
+        evidence["done"] = "[1]"
+    elif fault == "writer":
+        binding["owner_epoch"] = 1000
+    elif fault == "owner":
+        (root / ".gbrain-owner.json").unlink()
+    elif fault == "graph":
+        (setup.home() / "need-graph-backfill").unlink()
+    elif fault == "other":
+        rows[-1]["mirror_read_only"] = True
+    elif fault == "scheduled":
+        (run / "scheduled").touch()
+    elif fault == "journal":
+        (setup.home() / "aio-setup.json").touch()
+    elif fault == "status":
+        setup.save(setup.home() / "aio-status.json", {"state": "other"})
+    elif fault == "config":
+        setup.save(setup.home() / "config.json", {"engine": "postgres"})
+    elif fault == "parent":
+        setup.reservation(root).unlink()
+    elif fault == "receipt":
+        (run / setup.BACKUP_PROOF).unlink()
+    elif fault == "race":
+        evidence["change"] = lambda: evidence.update(grants="c" * 64)
+    with pytest.raises((setup.SetupError, OSError)):
+        setup.retry_legacy()
+    assert (run / "awaiting-import").is_file()  # nosec B101
+    assert not setup.read(setup.home() / "aio-status.json").get("scoped_access")  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        "",
+        "[]",
+        "null",
+        "[0]",
+        "[false]",
+        "[1, null]",
+        "not-json",
+        json.dumps(list(range(1, 66))),
+    ],
+)
+def test_no_ineligible_ticket(pending, work):
+    _, run, _, _, evidence = pending
+    evidence["work"] = work
+    setup.main()
+    assert (run / "awaiting-import").exists() and not (run / setup.RETRY).exists()  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [[1, "a", "links"], [1, "a", "git"]],
+        [[2, "a", "links"], [1, "a", "git"]],
+        [[True, "a", "git"]],
+        [[0, "a", "links"]],
+        [[1, "a", "embedding"]],
+        [[1, None, "links"]],
+        [[n, "a", "git"] for n in range(1, 66)],
+    ],
+)
+def test_invalid_effect_identity(keys):
+    with pytest.raises(setup.SetupError):
+        setup.effect_ids(keys)
+
+
+def test_retry_requires_same_runtime(pending, monkeypatch):
+    _, run, _, _, _ = pending
+    monkeypatch.setattr(schema, "runtime_matches", lambda _: False)
+    setup.main()
+    assert (run / "awaiting-import").exists()  # nosec B101
+    assert not (run / setup.RETRY).exists()  # nosec B101
+
+
+def test_retry_excludes_concurrent_setup(pending):
+    _, run, _, _, evidence = pending
+    setup.main()
+    evidence["quiet"] = "t"
+    with (run / "setup.lock").open("a") as lock:
+        setup.fcntl.flock(lock, setup.fcntl.LOCK_EX)
+        with pytest.raises(BlockingIOError):
+            setup.retry_legacy()
+    assert (run / "awaiting-import").exists()  # nosec B101
+    assert setup.read(setup.home() / "aio-status.json") == setup.HELD  # nosec B101
+
+
+def test_new_setup_cannot_reuse_retry(pending):
+    _, run, _, _, evidence = pending
+    setup.main()
+    assert (run / setup.RETRY).exists()  # nosec B101
+    evidence.update(quiet="t", result="f")
+    setup.main()
+    assert not (run / setup.RETRY).exists()  # nosec B101
+    assert (run / "awaiting-import").exists()  # nosec B101

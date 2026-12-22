@@ -13,7 +13,7 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 load_runtime
 
 rm -f -- /run/gbrain-aio-{clients-ready,schema-ready}
-rm -f -- /run/gbrain-aio/{ready,scheduled,verified,backup-writer.json,source,path,awaiting-import}
+rm -f -- /run/gbrain-aio/{ready,scheduled,verified,backup-writer.json,legacy-retry.json,source,path,awaiting-import}
 wait_postgres
 export GBRAIN_NOTIFIER=0 GBRAIN_SWEEP=0
 if [[ -f /run/gbrain-aio-initdb && ! -f /run/gbrain-aio-created ]]; then
@@ -69,14 +69,54 @@ fi
 # HTTP's all-source sweep and commit watcher are separate from the
 # opt-in schedules. Native persistence still consumes post-commit effects.
 export GBRAIN_SERVE_FAIL_FAST=1
-if [[ ! -e /run/gbrain-aio/awaiting-import ]]; then
+if [[ ! -e /run/gbrain-aio/awaiting-import && ! -L /run/gbrain-aio/awaiting-import ]]; then
 	: >/run/gbrain-aio-clients-ready
 fi
 
 log "starting gbrain serve on 127.0.0.1:3131"
-exec gosu gbrain /usr/local/bin/gbrain serve --http \
+# Keep the normal exec path unless this boot specifically identified pending
+# effects. Only the foreground supervisor may publish the root-owned route.
+set -- gosu gbrain /usr/local/bin/gbrain serve --http \
 	--bind 127.0.0.1 \
 	--port 3131 \
 	--public-url "${GBRAIN_PUBLIC_URL:-https://127.0.0.1:3132}" \
 	--suppress-bootstrap-token \
 	--surface full
+if [[ ! -f /run/gbrain-aio/legacy-retry.json || ! -f /run/gbrain-aio/awaiting-import ]]; then
+	exec "$@"
+fi
+
+checker=
+stop_children() {
+	trap '' TERM INT HUP
+	kill -TERM "$server" 2>/dev/null || :
+	if [[ -n $checker ]]; then
+		kill -TERM "$checker" 2>/dev/null || :
+		wait "$checker" || :
+	fi
+	wait "$server" || :
+	exit 0
+}
+"$@" &
+server=$!
+trap stop_children TERM INT HUP
+# Wait for the native listener behind the closed proxy. GNU timeout also
+# bounds hung database queries, native commands and their subprocesses.
+timeout -k 2 35 gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" bash -ec '
+	until curl -q --noproxy "*" -fsS --max-time 2 http://127.0.0.1:3131/health >/dev/null 2>&1; do
+		sleep 1
+	done
+	exec python3 -BEs /usr/local/lib/gbrain_setup.py --retry-legacy
+' &
+checker=$!
+rc=0
+wait "$checker" || rc=$?
+checker=
+if [[ $rc == 0 && ! -e /run/gbrain-aio/awaiting-import && ! -L /run/gbrain-aio/awaiting-import ]] &&
+	kill -0 "$server" 2>/dev/null; then
+	: >/run/gbrain-aio-clients-ready
+	log "Historical client checks passed after native work completed. Automation remains paused."
+else
+	log "Historical clients remain paused. Review the historical import hold in the upgrade guide."
+fi
+wait "$server"

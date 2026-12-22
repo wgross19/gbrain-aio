@@ -226,3 +226,59 @@ def test_compose_and_env_example_include_optional_fields() -> None:
     ):
         assert name in compose  # nosec B101
         assert name in env  # nosec B101
+
+
+def test_retry_service_lifecycle(tmp_path):
+    """Exercise the actual service tail with disposable processes and no network."""
+    import subprocess  # nosec B404
+    import time
+
+    tail = _http().split("# Keep the normal exec path", 1)[1].split("\n", 1)[1]
+    assert "timeout -k 2 35 gosu gbrain" in tail  # nosec B101
+    for result in ("pass", "timeout", "terminate"):
+        work = tmp_path / result
+        run = work / "gbrain-aio"
+        run.mkdir(parents=True)
+        (run / "legacy-retry.json").touch()
+        hold = run / "awaiting-import"
+        hold.touch()
+        # Only replace process providers and the volatile run directory.
+        script = r"""
+set -eu
+log(){ echo "$*" >>events; }
+gosu(){
+    trap 'touch stopped; exit 0' TERM
+    touch started
+    while true; do sleep 0.05; done
+}
+timeout(){
+    trap 'touch cancelled; exit 143' TERM
+    touch checking
+    while ! test -e started; do sleep 0.02; done
+    case "$1" in -k) :;; *) exit 1;; esac
+    case "$scenario" in
+        pass) unlink gbrain-aio/awaiting-import;;
+        timeout) exit 124;;
+        terminate) while true; do sleep 0.05; done;;
+    esac
+}
+"""
+        command = script + f"scenario={result}\n" + tail.replace("/run/", "./")
+        with subprocess.Popen(  # nosec B603 - fixed fixture and local service
+            ["/bin/bash", "-c", command], cwd=work
+        ) as service:
+            try:
+                target = "checking" if result == "terminate" else "events"
+                for _ in range(150):
+                    if (work / target).exists() and (work / "started").exists():
+                        break
+                    time.sleep(0.02)
+                assert (work / target).exists()  # nosec B101
+                assert (work / "gbrain-aio-clients-ready").exists() == (result == "pass")  # nosec B101
+                assert hold.exists() == (result != "pass")  # nosec B101
+            finally:
+                service.terminate()
+                service.wait(timeout=5)
+        assert (work / "stopped").exists()  # nosec B101
+        if result == "terminate":
+            assert (work / "cancelled").exists()  # nosec B101
