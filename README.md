@@ -102,3 +102,18 @@ docker exec gbrain-aio aio backup verify POINT
 To rehearse a restore, add a separate empty writable host folder mapped to `/restore` on an isolated recovery container. Run `docker exec RECOVERY_CONTAINER aio backup restore POINT`. This stages files under `/restore/POINT`. It never switches the live instance. Use the same image version and a fresh isolated instance with separate ports and no external clients. The new schema 2 helper checks numeric owners, permissions and file hashes on restore. Older backups can lack ownership information. Before starting the copy, [check the original owners, permissions and writer records](docs/upgrading.md#make-a-recoverable-copy). Map the restored `brain` folder to the original document target, typically `/source/brain` or `/my-brain`. Recover any additional document roots separately. For a consolidated root, place recovered `postgres` under `data/postgres`, `state` under `gbrain-home` and `caddy` under `caddy` in a new directory mapped to `/data/aio`. For split storage keep Appdata Mode unset and map them to `/data/postgres`, `/var/lib/gbrain` and `/config/caddy`. Verify known records, write a test record, restart and read it again. Preserve originals until the recovery has been validated. A prior image alone cannot undo a data migration.
 
 Daily Backups defaults to off. Set `AIO_BACKUP_ENABLED=true` after a successful rehearsal. The service checks hourly after 02:00 UTC and keeps seven backup days and four ISO weeks by default. The newest point in each period counts, and periods can overlap. Manual snapshots are excluded from rotation. Scheduling requires a verified source, both copies of its writer reservation and successful first-index checks. Before taking or expiring scheduled points it compares the mounted directory, owner stamp and active database writer with this boot’s verified identity. It leaves missing records alone. Unresolved imports, missing storage and damaged prior points can suspend rotation. Inspect `aio backup list` and the container log regularly.
+
+<!-- fleet:upgrade -->
+
+## Updating to v0.60.873.0-aio.1
+
+- **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.
+- **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only. If you already run the last dual-platform manual image, pin `dub19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` or `ghcr.io/wgross19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086`. The ARM64 build of `v0.60.607.0-aio.1` cannot serve HTTPS.
+- **AMD64 on `v0.60.607.0-aio.1`** requires assisted preparation. Verify a separate cold copy and prepare its PostgreSQL ownership offline before upgrading. Never change ownership in place.
+- While the original container is available, verify the source IDs, grants and writer reservation. Preserve its parent record before removing the container. Stop if ownership is missing or conflicts.
+- Verify a separate restore using the matching old image, PostgreSQL data, entire GBrain home, Caddy identity, credentials and actual document share including hidden files and Git history.
+- Keep the original embedding model and dimensions. Treat a model change as a separate migration even when dimensions match.
+
+Read the [cumulative upgrade notes](CHANGELOG.md) before updating. Save your Unraid template and back up persistent data. For rollback, restore the matching image and data together.
+
+<!-- /fleet:upgrade -->
