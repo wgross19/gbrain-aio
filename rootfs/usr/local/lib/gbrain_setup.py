@@ -916,9 +916,7 @@ def resume(state, journal, config, mount):
             "sync": (
                 "not_required"
                 if state.get("empty_root")
-                else "pending"
-                if state["mount"]
-                else "complete"
+                else "pending" if state["mount"] else "complete"
             ),
         },
     )
@@ -1146,19 +1144,6 @@ def retry_identity(mount, original, receipt):
     return hashlib.sha256(fingerprint.encode()).hexdigest()
 
 
-MATCH_EFFECT = """
-    e.recovery IS NULL AND e.kind IN ('git','links') AND EXISTS (
-        SELECT FROM public.persistence_requests r
-        JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
-        JOIN public.persistence_source_bindings b ON b.source_id=s.id
-            AND b.source_incarnation=s.incarnation AND b.worktree_id=r.worktree_id
-        WHERE r.id=e.request_id AND r.source_id='my-brain'
-          AND e.source_id=r.source_id AND e.source_incarnation=r.source_incarnation
-          AND e.worktree_id=r.worktree_id AND r.state='committed' AND r.recovery IS NULL)
-"""
-EFFECT_KEYS = "json_agg(json_build_array(e.id,e.request_id,e.kind) ORDER BY e.id)"
-
-
 def effect_ids(keys):
     require(isinstance(keys, list) and 0 < len(keys) <= 64, CHANGED)
     ids = []
@@ -1178,28 +1163,19 @@ def effect_ids(keys):
 
 
 def arm_retry(mount, original, receipt):
-    from gbrain_schema import OPEN_EFFECT, QUIET_OTHER
+    from gbrain_schema import PENDING_EFFECTS
 
     # Only post-commit Git and link effects on this private incarnation.
     # Any recovery, projection, different source or nonterminal write vetoes it.
     identity = retry_identity(mount, original, receipt)
-    query = (
-        "WITH pending AS (SELECT * FROM public.persistence_effects WHERE "
-        + OPEN_EFFECT
-        + ") SELECT "
-        + EFFECT_KEYS
-        + " FROM pending e "
-        "HAVING bool_and((e.state IN ('queued','running') AND "
-        + MATCH_EFFECT
-        + ") IS TRUE) AND "
-        + QUIET_OTHER
-    )
-    keys = json.loads(sql(query))
+    keys = json.loads(sql(PENDING_EFFECTS))
     effect_ids(keys)
     save(RUN / RETRY, {"version": 1, "identity": identity, "keys": keys})
 
 
 def confirm_retry(ticket):
+    from gbrain_schema import COMMITTED_EFFECTS
+
     original = legacy_graph_files(MOUNT, owned=True)
     receipt, _ = private_record(RUN / BACKUP_PROOF)
     require(
@@ -1215,12 +1191,10 @@ def confirm_retry(ticket):
     )
     # New permissions, vanished rows or failed effects may never unlock MCP.
     ids = effect_ids(ticket["keys"])
-    query = (
-        "SELECT " + EFFECT_KEYS + " FROM public.persistence_effects e "
-        "WHERE e.state='committed' AND e.id IN "
-        "(SELECT json_array_elements_text(:'ids'::json)::bigint) AND " + MATCH_EFFECT
+    require(
+        json.loads(sql(COMMITTED_EFFECTS, ids=json.dumps(ids))) == ticket["keys"],
+        CHANGED,
     )
-    require(json.loads(sql(query, ids=json.dumps(ids))) == ticket["keys"], CHANGED)
 
 
 def retry_legacy():

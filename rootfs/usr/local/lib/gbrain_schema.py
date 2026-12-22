@@ -32,8 +32,7 @@ def database():
                AND current_setting('server_version_num')::integer / 10000 = 17
                AND inet_server_addr() = '127.0.0.1'::inet
                AND EXISTS (SELECT FROM pg_extension WHERE extname='vector')
-               FROM pg_database WHERE datname = current_database()""")
-        == "t",
+               FROM pg_database WHERE datname = current_database()""") == "t",
         ACCESS_ERROR,
     )
 
@@ -76,8 +75,7 @@ def check_embedding(config, snapshot, env):
 
 
 def snapshot():
-    return json.loads(
-        sql("""
+    return json.loads(sql("""
         WITH saved AS (SELECT
            (SELECT value FROM public.config WHERE key='embedding_model') AS model,
            (SELECT value FROM public.config WHERE key='embedding_dimensions') AS dims)
@@ -97,8 +95,7 @@ def snapshot():
           'needs_mount',EXISTS(SELECT FROM public.sources WHERE local_path IN ('/my-brain','/source/brain')),
           'needs_legacy',EXISTS(SELECT FROM public.sources WHERE local_path='/my-brain')
         ) FROM saved
-    """)
-    )
+    """))
 
 
 def validate_sources(paths):
@@ -181,6 +178,55 @@ OPEN_EFFECT = """state IN ('queued','running') OR recovery IS NOT NULL
                          AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb)"""
 
 
+MATCH_EFFECT = """
+    e.recovery IS NULL AND e.kind IN ('git','links') AND EXISTS (
+        SELECT FROM public.persistence_requests r
+        JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
+        JOIN public.persistence_source_bindings b ON b.source_id=s.id
+            AND b.source_incarnation=s.incarnation AND b.worktree_id=r.worktree_id
+        WHERE r.id=e.request_id AND r.source_id='my-brain'
+          AND e.source_id=r.source_id AND e.source_incarnation=r.source_incarnation
+          AND e.worktree_id=r.worktree_id AND r.state='committed' AND r.recovery IS NULL)
+"""
+EFFECT_KEYS = "json_agg(json_build_array(e.id,e.request_id,e.kind) ORDER BY e.id)"
+
+
+# Assemble the fixed statements once. Only psql's quoted ids variable
+# receives runtime data. Share the exact predicates across all three checks.
+_QUIET_CHECK_PARTS = (
+    "SELECT",
+    QUIET_OTHER,
+    "AND NOT EXISTS (",
+    "SELECT FROM public.persistence_effects WHERE",
+    OPEN_EFFECT,
+    ")",
+)
+QUIET_CHECK = "\n".join(_QUIET_CHECK_PARTS)
+# Read one extra row to detect and reject a backlog over the 64-effect cap
+# without aggregating the entire queue into the retry receipt.
+_PENDING_EFFECTS_PARTS = (
+    "WITH pending AS (SELECT * FROM public.persistence_effects WHERE",
+    OPEN_EFFECT,
+    "LIMIT 65) SELECT",
+    EFFECT_KEYS,
+    "FROM pending e",
+    "HAVING bool_and((e.state IN ('queued','running') AND",
+    MATCH_EFFECT,
+    ") IS TRUE) AND",
+    QUIET_OTHER,
+)
+PENDING_EFFECTS = "\n".join(_PENDING_EFFECTS_PARTS)
+_COMMITTED_EFFECTS_PARTS = (
+    "SELECT",
+    EFFECT_KEYS,
+    "FROM public.persistence_effects e",
+    "WHERE e.state='committed' AND e.id IN",
+    "(SELECT json_array_elements_text(:'ids'::json)::bigint) AND",
+    MATCH_EFFECT,
+)
+COMMITTED_EFFECTS = "\n".join(_COMMITTED_EFFECTS_PARTS)
+
+
 class UnfinishedWork(SetupError):
     """The database confirmed that native work remains outstanding."""
 
@@ -190,10 +236,7 @@ def require_quiet():
     # and sweeper disabled. Neither a committed request nor a complete
     # vector count proves that the old writer finished. Keep terminal
     # failures except for targets the native mirror can re-arm.
-    quiet = sql(
-        "SELECT " + QUIET_OTHER + " AND NOT EXISTS ("
-        "SELECT FROM public.persistence_effects WHERE " + OPEN_EFFECT + ")"
-    )
+    quiet = sql(QUIET_CHECK)
     reason = (
         "Unfinished native work. Inspect writes, effects and source recovery "
         "with the matching previous image before upgrading. Do not clear the queues."

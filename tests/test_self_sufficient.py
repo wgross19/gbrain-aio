@@ -274,7 +274,9 @@ timeout(){
                         break
                     time.sleep(0.02)
                 assert (work / target).exists()  # nosec B101
-                assert (work / "gbrain-aio-clients-ready").exists() == (result == "pass")  # nosec B101
+                assert (work / "gbrain-aio-clients-ready").exists() == (
+                    result == "pass"
+                )  # nosec B101
                 assert hold.exists() == (result != "pass")  # nosec B101
             finally:
                 service.terminate()

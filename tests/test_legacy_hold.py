@@ -76,8 +76,12 @@ def legacy(request, monkeypatch):
             return "[]"
         assert kwargs == {"target": "my-brain"}  # nosec B101
         assert "config->'federated'='false'::jsonb" in query  # nosec B101
-        assert "FROM public.pages" in query and "deleted_at IS NULL" in query  # nosec B101
-        assert "first-boot-sync:brain" in query and "oauth_clients" in query  # nosec B101
+        assert (
+            "FROM public.pages" in query and "deleted_at IS NULL" in query
+        )  # nosec B101
+        assert (
+            "first-boot-sync:brain" in query and "oauth_clients" in query
+        )  # nosec B101
         if "change" in evidence:
             evidence["change"]()
         return evidence["result"]
@@ -250,7 +254,9 @@ def test_post_edit_hold_requires_fresh_proof(legacy, capsys, grants):
     # Only a new startup with the original grants can restore access.
     setup.main()
     assert hold.exists() == (grants == "f")  # nosec B101
-    assert bool(setup.read(status).get("scoped_access")) == (grants == "t")  # nosec B101
+    assert bool(setup.read(status).get("scoped_access")) == (
+        grants == "t"
+    )  # nosec B101
     assert setup.pending_import() and not (run / "scheduled").exists()  # nosec B101
 
 
@@ -294,7 +300,10 @@ def pending(legacy, monkeypatch):
                 "r.state='committed'" in statement
                 and "e.kind IN ('git','links')" in statement
             )  # nosec B101
-            assert schema.QUIET_OTHER in statement and schema.OPEN_EFFECT in statement  # nosec B101
+            assert (
+                schema.QUIET_OTHER in statement and schema.OPEN_EFFECT in statement
+            )  # nosec B101
+            assert "LIMIT 65) SELECT" in statement  # nosec B101
             return evidence.get(
                 "work", json.dumps([[1, "r", "git"], [2, "r", "links"]])
             )
@@ -390,7 +399,9 @@ def test_no_unsafe_resume(pending, fault):
     with pytest.raises((setup.SetupError, OSError)):
         setup.retry_legacy()
     assert (run / "awaiting-import").is_file()  # nosec B101
-    assert not setup.read(setup.home() / "aio-status.json").get("scoped_access")  # nosec B101
+    assert not setup.read(setup.home() / "aio-status.json").get(
+        "scoped_access"
+    )  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -403,14 +414,16 @@ def test_no_unsafe_resume(pending, fault):
         "[false]",
         "[1, null]",
         "not-json",
-        json.dumps(list(range(1, 66))),
+        json.dumps([[n, "a", "git"] for n in range(1, 66)]),
     ],
 )
 def test_no_ineligible_ticket(pending, work):
     _, run, _, _, evidence = pending
     evidence["work"] = work
     setup.main()
-    assert (run / "awaiting-import").exists() and not (run / setup.RETRY).exists()  # nosec B101
+    assert (run / "awaiting-import").exists() and not (
+        run / setup.RETRY
+    ).exists()  # nosec B101
 
 
 @pytest.mark.parametrize(
@@ -428,6 +441,11 @@ def test_no_ineligible_ticket(pending, work):
 def test_invalid_effect_identity(keys):
     with pytest.raises(setup.SetupError):
         setup.effect_ids(keys)
+
+
+def test_maximum_retry_batch():
+    keys = [[n, "a", "git"] for n in range(1, 65)]
+    assert setup.effect_ids(keys) == list(range(1, 65))  # nosec B101
 
 
 def test_retry_requires_same_runtime(pending, monkeypatch):
