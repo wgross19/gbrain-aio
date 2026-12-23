@@ -164,10 +164,7 @@ def record_runtime():
         os.path.lexists(RUN / "awaiting-import")
         and read(home() / "aio-status.json") == HELD
     ):
-        pending = sql(
-            "SELECT EXISTS (SELECT FROM public.persistence_effects "
-            "WHERE kind='embedding' AND (" + OPEN_EFFECT + "))"
-        )
+        pending = sql(EMBEDDING_CHECK)
         require(pending in ("t", "f"), MODEL_ERROR)
         if pending == "t":
             endpoint = retry_endpoint()
@@ -255,7 +252,13 @@ VERIFIED_OUTCOME = """
 
 
 # Assemble the fixed statements once. Only psql's quoted ids variable
-# receives runtime data. Share the exact predicates across all three checks.
+# receives runtime data. Share the exact predicates across checks.
+_EMBEDDING_CHECK_PARTS = (
+    "SELECT EXISTS (SELECT FROM public.persistence_effects WHERE kind='embedding' AND (",
+    OPEN_EFFECT,
+    "))",
+)
+EMBEDDING_CHECK = "".join(_EMBEDDING_CHECK_PARTS)
 _QUIET_CHECK_PARTS = (
     "SELECT",
     QUIET_OTHER,
