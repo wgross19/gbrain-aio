@@ -916,9 +916,7 @@ def resume(state, journal, config, mount):
             "sync": (
                 "not_required"
                 if state.get("empty_root")
-                else "pending"
-                if state["mount"]
-                else "complete"
+                else "pending" if state["mount"] else "complete"
             ),
         },
     )
@@ -1142,11 +1140,13 @@ def retry_endpoint():
         and text_only(config)
         and not config.get("embedding_columns")
         and config.get("search_embedding_column", "embedding") == "embedding"
-        and sql("""SELECT NOT EXISTS (SELECT FROM public.config
+        and sql(
+            """SELECT NOT EXISTS (SELECT FROM public.config
             WHERE (key IN ('embedding_multimodal','embedding_image_ocr')
                    AND value IS DISTINCT FROM 'false')
                OR key='embedding_columns'
-               OR (key='search_embedding_column' AND value IS DISTINCT FROM 'embedding'))""")
+               OR (key='search_embedding_column' AND value IS DISTINCT FROM 'embedding'))"""
+        )
         == "t"
         and automatic_embedding(model, url, os.environ)
         and not any(

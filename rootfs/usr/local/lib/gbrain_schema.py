@@ -33,8 +33,7 @@ def database():
                AND current_setting('server_version_num')::integer / 10000 = 17
                AND inet_server_addr() = '127.0.0.1'::inet
                AND EXISTS (SELECT FROM pg_extension WHERE extname='vector')
-               FROM pg_database WHERE datname = current_database()""")
-        == "t",
+               FROM pg_database WHERE datname = current_database()""") == "t",
         ACCESS_ERROR,
     )
 
@@ -77,8 +76,7 @@ def check_embedding(config, snapshot, env):
 
 
 def snapshot():
-    return json.loads(
-        sql("""
+    return json.loads(sql("""
         WITH saved AS (SELECT
            (SELECT value FROM public.config WHERE key='embedding_model') AS model,
            (SELECT value FROM public.config WHERE key='embedding_dimensions') AS dims)
@@ -98,8 +96,7 @@ def snapshot():
           'needs_mount',EXISTS(SELECT FROM public.sources WHERE local_path IN ('/my-brain','/source/brain')),
           'needs_legacy',EXISTS(SELECT FROM public.sources WHERE local_path='/my-brain')
         ) FROM saved
-    """)
-    )
+    """))
 
 
 def validate_sources(paths):
