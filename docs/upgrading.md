@@ -183,4 +183,12 @@ Some older wrappers queued a first sync against `brain` when the actual private 
 
 The source build can report `legacy_import_pending` with `scoped_access` set to `true`. This requires a populated private source, matching original writer and reservation, an existing scoped client, evidence of the failed wrong-source sync and no conflicting pending work. Native authentication and grants still apply. Use an existing client to read a known page. This check does not approve a first import, replay a sync or rebuild embeddings.
 
+Before a planned restart or recreation, stop new writes and [check all six counts](#check-for-unfinished-writes) twice. Wait for all six to stay at zero. A successful edit can leave Git and link work running. Stopping then can leave MCP returning HTTP 503 even while `/health` succeeds.
+
+On the same runtime, the source build can make **one automatic check** after starting the native server. This applies only to the original private `/my-brain` checkout when the only outstanding work is up to 64 Git or link effects from committed writes on that checkout. The wrapper waits up to 35 seconds for the listener and the checks. It requires two clear readings, verifies that the original effects committed and rechecks the source, owner, reservations, client registrations and grants. It leaves the historical import paused. A changed runtime or schema still requires a clean preflight.
+
+If the check succeeds, the log reports that historical client checks passed. Verify the original client can read the edit. On an isolated rehearsal, verify a new edit survives another recreation and a reader cannot write. The native server may need longer than the check allows, especially if an old worker still holds a lease. The wrapper leaves those leases alone.
+
+If access stays blocked, keep writers paused. Preserve the failed state and use an isolated recovery copy. Verify the original image, mounts, owner and grants. Check all six counts twice. If work has finished and all checks pass, try one restart with the same image and mounts on the rehearsal. If the hold persists, stop and investigate.
+
 Automatic indexing, scheduled tasks and backup rotation remain paused. Maintain independent cold backups. If access remains blocked, preserve the markers and review ownership, source registration and unfinished work on a disposable copy. Do not transfer ownership, delete receipts or force an import to unlock access. To recover, use the matching previous image with a separate pre-upgrade restore. Never start it against migrated storage.

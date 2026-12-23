@@ -159,22 +159,10 @@ def record_runtime():
         save(home() / "aio-runtime.json", {"native": release(), "schema": version})
 
 
-def require_quiet():
-    # serve --http consumes post-commit effects even with the notifier
-    # and sweeper disabled. Neither a committed request nor a complete
-    # vector count proves that the old writer finished. Keep terminal
-    # failures except for targets the native mirror can re-arm.
-    require(
-        sql("""SELECT NOT EXISTS (
+QUIET_OTHER = """NOT EXISTS (
                    SELECT FROM public.persistence_requests
                    WHERE state IN ('queued','deferred','running','recovering')
                        OR recovery IS NOT NULL)
-               AND NOT EXISTS (
-                   SELECT FROM public.persistence_effects
-                   WHERE state IN ('queued','running') OR recovery IS NOT NULL
-                     OR (state='failed' AND kind IN ('git','embedding')
-                         AND NOT (data ? 'settled')
-                         AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb))
                AND NOT EXISTS (
                    SELECT FROM public.persistence_topology_changes
                    WHERE state='recovering' OR recovery IS NOT NULL)
@@ -183,10 +171,79 @@ def require_quiet():
                    WHERE state NOT IN ('completed','aborted'))
                AND NOT EXISTS (
                    SELECT FROM public.persistence_worktrees WHERE state <> 'active')
-               AND NOT EXISTS (SELECT FROM public.page_projection_jobs)""") == "t",
+               AND NOT EXISTS (SELECT FROM public.page_projection_jobs)"""
+OPEN_EFFECT = """state IN ('queued','running') OR recovery IS NOT NULL
+                     OR (state='failed' AND kind IN ('git','embedding')
+                         AND NOT (data ? 'settled')
+                         AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb)"""
+
+
+MATCH_EFFECT = """
+    e.recovery IS NULL AND e.kind IN ('git','links') AND EXISTS (
+        SELECT FROM public.persistence_requests r
+        JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
+        JOIN public.persistence_source_bindings b ON b.source_id=s.id
+            AND b.source_incarnation=s.incarnation AND b.worktree_id=r.worktree_id
+        WHERE r.id=e.request_id AND r.source_id='my-brain'
+          AND e.source_id=r.source_id AND e.source_incarnation=r.source_incarnation
+          AND e.worktree_id=r.worktree_id AND r.state='committed' AND r.recovery IS NULL)
+"""
+EFFECT_KEYS = "json_agg(json_build_array(e.id,e.request_id,e.kind) ORDER BY e.id)"
+
+
+# Assemble the fixed statements once. Only psql's quoted ids variable
+# receives runtime data. Share the exact predicates across all three checks.
+_QUIET_CHECK_PARTS = (
+    "SELECT",
+    QUIET_OTHER,
+    "AND NOT EXISTS (",
+    "SELECT FROM public.persistence_effects WHERE",
+    OPEN_EFFECT,
+    ")",
+)
+QUIET_CHECK = "\n".join(_QUIET_CHECK_PARTS)
+# Read one extra row to detect and reject a backlog over the 64-effect cap
+# without aggregating the entire queue into the retry receipt.
+_PENDING_EFFECTS_PARTS = (
+    "WITH pending AS (SELECT * FROM public.persistence_effects WHERE",
+    OPEN_EFFECT,
+    "LIMIT 65) SELECT",
+    EFFECT_KEYS,
+    "FROM pending e",
+    "HAVING bool_and((e.state IN ('queued','running') AND",
+    MATCH_EFFECT,
+    ") IS TRUE) AND",
+    QUIET_OTHER,
+)
+PENDING_EFFECTS = "\n".join(_PENDING_EFFECTS_PARTS)
+_COMMITTED_EFFECTS_PARTS = (
+    "SELECT",
+    EFFECT_KEYS,
+    "FROM public.persistence_effects e",
+    "WHERE e.state='committed' AND e.id IN",
+    "(SELECT json_array_elements_text(:'ids'::json)::bigint) AND",
+    MATCH_EFFECT,
+)
+COMMITTED_EFFECTS = "\n".join(_COMMITTED_EFFECTS_PARTS)
+
+
+class UnfinishedWork(SetupError):
+    """The database confirmed that native work remains outstanding."""
+
+
+def require_quiet():
+    # serve --http consumes post-commit effects even with the notifier
+    # and sweeper disabled. Neither a committed request nor a complete
+    # vector count proves that the old writer finished. Keep terminal
+    # failures except for targets the native mirror can re-arm.
+    quiet = sql(QUIET_CHECK)
+    reason = (
         "Unfinished native work. Inspect writes, effects and source recovery "
-        "with the matching previous image before upgrading. Do not clear the queues.",
+        "with the matching previous image before upgrading. Do not clear the queues."
     )
+    if quiet == "f":
+        raise UnfinishedWork(reason)
+    require(quiet == "t", reason)
 
 
 def latest_schema(expected):

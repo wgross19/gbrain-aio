@@ -1046,9 +1046,9 @@ LEGACY_INTERNAL = """
             """
 
 
-def legacy_scoped_access(rows, mount, source, writer_path):
+def legacy_scoped_access(rows, mount, source, writer_path, *, arm=False):
     """Allow existing clients only on the original private historical checkout."""
-    from gbrain_schema import require_quiet
+    from gbrain_schema import UnfinishedWork, require_quiet
 
     try:
         if (
@@ -1080,8 +1080,156 @@ def legacy_scoped_access(rows, mount, source, writer_path):
             and receipt == backup_snapshot(mount, HISTORIC, current)
             and original == legacy_graph_files(mount, owned=True)
         )
+    except UnfinishedWork:
+        if arm:
+            try:
+                arm_retry(mount, original, receipt)
+                print(
+                    "Checking pending historical writer effects before client access.",
+                    file=sys.stderr,
+                )
+                return False
+            except (
+                OSError,
+                SetupError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ):
+                pass
+        print(
+            "Unfinished native work blocked client access at startup. "
+            "Keep writers paused. Follow Historical import hold in the upgrade guide "
+            "on an isolated copy before attempting recovery.",
+            file=sys.stderr,
+        )
+        return False
     except (OSError, SetupError, ValueError, KeyError, TypeError, AttributeError):
         return False
+
+
+# One service invocation only. Never persist a retry across first boot or use
+# a retry receipt as permission. Re-run the ordinary access checks at the end.
+RETRY = "legacy-retry.json"
+HELD = {"state": "legacy_import_pending", "source": "my-brain"}
+CHANGED = "Historical access evidence changed. Keep clients paused."
+GRANTS = """
+SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(c) ORDER BY c.client_id)::text,
+                                'UTF8')), 'hex')
+FROM public.oauth_clients c
+"""
+
+
+def retry_identity(mount, original, receipt):
+    from gbrain_schema import current_schema, runtime_matches
+
+    require(runtime_matches(current_schema()), CHANGED)
+    config = home() / "config.json"
+    require(
+        read(config).get("database_url") == os.environ["GBRAIN_DATABASE_URL"], CHANGED
+    )
+    current = json.loads(sql(BACKUP_BINDING, source="my-brain"))
+    require(
+        current["source_id"] == "my-brain"
+        and receipt == backup_snapshot(mount, HISTORIC, current)
+        and sql(LEGACY_CLIENT + LEGACY_PRIVATE, target="my-brain") == "t",
+        CHANGED,
+    )
+    grants = sql(GRANTS)
+    require(re.fullmatch("[0-9a-f]{64}", grants), CHANGED)
+    fingerprint = json.dumps(
+        [original, receipt, grants, read(config)], default=str, sort_keys=True
+    )
+    return hashlib.sha256(fingerprint.encode()).hexdigest()
+
+
+def effect_ids(keys):
+    require(isinstance(keys, list) and 0 < len(keys) <= 64, CHANGED)
+    ids = []
+    for key in keys:
+        require(
+            isinstance(key, list)
+            and len(key) == 3
+            and type(key[0]) is int
+            and key[0] > 0
+            and isinstance(key[1], str)
+            and key[2] in ("git", "links"),
+            CHANGED,
+        )
+        ids.append(key[0])
+    require(ids == sorted(set(ids)), CHANGED)
+    return ids
+
+
+def arm_retry(mount, original, receipt):
+    from gbrain_schema import PENDING_EFFECTS
+
+    # Only post-commit Git and link effects on this private incarnation.
+    # Any recovery, projection, different source or nonterminal write vetoes it.
+    identity = retry_identity(mount, original, receipt)
+    keys = json.loads(sql(PENDING_EFFECTS))
+    effect_ids(keys)
+    save(RUN / RETRY, {"version": 1, "identity": identity, "keys": keys})
+
+
+def confirm_retry(ticket):
+    from gbrain_schema import COMMITTED_EFFECTS
+
+    original = legacy_graph_files(MOUNT, owned=True)
+    receipt, _ = private_record(RUN / BACKUP_PROOF)
+    require(
+        ticket["version"] == 1
+        and ticket["identity"] == retry_identity(MOUNT, original, receipt)
+        and read(home() / "aio-status.json") == HELD
+        and empty_marker(RUN / "awaiting-import")
+        and all(
+            not os.path.lexists(RUN / name)
+            for name in ("ready", "verified", "source", "path", "scheduled")
+        ),
+        CHANGED,
+    )
+    # New permissions, vanished rows or failed effects may never unlock MCP.
+    ids = effect_ids(ticket["keys"])
+    require(
+        json.loads(sql(COMMITTED_EFFECTS, ids=json.dumps(ids))) == ticket["keys"],
+        CHANGED,
+    )
+
+
+def retry_legacy():
+    import time
+
+    from gbrain_schema import UnfinishedWork, require_quiet
+
+    with (RUN / "setup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ticket, _ = private_record(RUN / RETRY)
+        (RUN / RETRY).unlink()
+        # A separate process timeout also bounds slow or wedged native calls.
+        clean = 0
+        for _ in range(20):
+            time.sleep(1)
+            try:
+                require_quiet()
+            except UnfinishedWork:
+                clean = 0
+                continue
+            clean += 1
+            if clean == 2:
+                break
+        require(clean == 2, CHANGED)
+        confirm_retry(ticket)
+        rows = sources()
+        require(
+            source_at(rows, MOUNT) == "my-brain"
+            and legacy_scoped_access(rows, MOUNT, "my-brain", str(HISTORIC)),
+            CHANGED,
+        )
+        confirm_retry(ticket)
+        require_quiet()
+        save(home() / "aio-status.json", dict(HELD, scoped_access=True))
+        (RUN / "awaiting-import").unlink()
 
 
 def legacy_graph_only(rows, mount):
@@ -1234,7 +1382,9 @@ def boot(mount, run):
             return
     if legacy_pending:
         status = {"state": "legacy_import_pending", "source": source}
-        if state is None and legacy_scoped_access(rows, mount, source, writer_path):
+        if state is None and legacy_scoped_access(
+            rows, mount, source, writer_path, arm=True
+        ):
             status["scoped_access"] = True
         save(home() / "aio-status.json", status)
         if status.get("scoped_access"):
@@ -1345,6 +1495,7 @@ def main(*, review=False, accept=None, approve=False):
             "scheduled",
             "verified",
             BACKUP_PROOF,
+            RETRY,
             "awaiting-import",
         ):
             (RUN / name).unlink(missing_ok=True)
@@ -1354,6 +1505,9 @@ def main(*, review=False, accept=None, approve=False):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args == ["--retry-legacy"]:
+            retry_legacy()
+            sys.exit(0)
         if args == ["--check-backup-writer"]:
             check_backup_writer()
             sys.exit(0)

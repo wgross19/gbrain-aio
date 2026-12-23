@@ -17,6 +17,8 @@ LIB = REPO_ROOT / "rootfs/usr/local/lib"
 sys.path.insert(0, str(LIB))
 try:
     setup = importlib.import_module("gbrain_setup")
+    # Load the lazy legacy access dependency while the bundled library is on sys.path.
+    importlib.import_module("gbrain_schema")
     settings = importlib.import_module("gbrain_settings")
     index = importlib.import_module("gbrain_index")
 finally:

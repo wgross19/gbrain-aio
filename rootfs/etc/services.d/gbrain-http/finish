@@ -3,7 +3,7 @@
 # verification while the supervisor restarts or the next boot needs recovery.
 set -eu
 rm -f -- /run/gbrain-aio-{clients-ready,schema-ready}
-rm -f -- /run/gbrain-aio/{ready,scheduled,verified,backup-writer.json,source,path,awaiting-import}
+rm -f -- /run/gbrain-aio/{ready,scheduled,verified,backup-writer.json,legacy-retry.json,source,path,awaiting-import}
 for service in gbrain-autopilot gbrain-worker gbrain-doctor gbrain-dream gbrain-index; do
 	# A service which is already down stays down during a normal shutdown.
 	if [[ -d /run/service/${service}/supervise ]]; then
