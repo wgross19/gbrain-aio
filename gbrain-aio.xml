@@ -23,59 +23,23 @@ Upgrades
 Read docs/upgrading.md before clicking Update. This build targets AMD64. ARM64 users should pin a verified working image and keep its matching backup before latest moves.
 Stop writes and back up the database, GBrain home, certificates, documents, writer records and saved template together. Preserve mount targets, split volumes, source IDs, credentials, model identities and vector widths. If the brain looks empty or the writer needs recovery, stop and follow the upgrade guide.
 Review saved provider routes, pending jobs and native data retention before enabling background tasks. Automatic Git staging and pushes are retired.</Overview>
-  <Changes>### 2026-12-22&#xD;
+  <Changes>### 2026-11-23&#xD;
 - Generated from CHANGELOG.md during release preparation. Do not edit manually.&#xD;
-- **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.&#xD;
-- **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only. If you already run the last dual-platform manual image, pin `dub19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` or `ghcr.io/wgross19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086`. The ARM64 build of `v0.60.607.0-aio.1` cannot serve HTTPS.&#xD;
-- **AMD64 on `v0.60.607.0-aio.1`** requires assisted preparation. Verify a separate cold copy and prepare its PostgreSQL ownership offline before upgrading. Never change ownership in place.&#xD;
-- While the original container is available, verify the source IDs, grants and writer reservation. Preserve its parent record before removing the container. Stop if ownership is missing or conflicts.&#xD;
-- Verify a separate restore using the matching old image, PostgreSQL data, entire GBrain home, Caddy identity, credentials and actual document share including hidden files and Git history.&#xD;
-- Keep the original embedding model and dimensions. Treat a model change as a separate migration even when dimensions match.&#xD;
-- Updates the bundled application to v0.60.879.0. This includes 40 upstream releases.&#xD;
-- Save your Unraid template and verify a backup of each persistent directory.&#xD;
-- Keep your current paths, ports and credentials. Check the service after updating.&#xD;
-- If recovery is needed, restore the matching data and image together. An older image cannot reverse a database migration.&#xD;
-- [v0.60.765.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.765.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.766.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.766.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Verify email settings. Verify your PostgreSQL backup.&#xD;
-- [v0.60.768.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.768.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Check Redis persistence and recovery.&#xD;
-- [v0.60.772.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.772.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.777.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.777.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Confirm every data directory maps to durable storage.&#xD;
-- [v0.60.778.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.778.0) Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.781.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.781.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.785.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.785.0) Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.787.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.787.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.789.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.789.0) Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.791.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.791.0) Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.793.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.793.0) Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.794.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.794.0) Review the linked breaking changes before updating. Review changed environment variables. Verify your PostgreSQL backup.&#xD;
-- [v0.60.800.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.800.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Review changed environment variables. Verify email settings. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Confirm every data directory maps to durable storage.&#xD;
-- [v0.60.806.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.806.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Confirm every data directory maps to durable storage.&#xD;
-- [v0.60.809.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.809.0) Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.816.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.816.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.819.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.819.0) Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.823.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.823.0) Keep your saved template and compare configuration options. Review changed environment variables. Verify your PostgreSQL backup.&#xD;
-- [v0.60.826.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.826.0) Verify existing credentials and API clients. Test data migration and restore before upgrading. Review telemetry configuration. Verify your PostgreSQL backup.&#xD;
-- [v0.60.830.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.830.0) Review the linked breaking changes before updating. Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.831.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.831.0) Review the linked breaking changes before updating. Keep your saved template and compare configuration options. Verify your PostgreSQL backup.&#xD;
-- [v0.60.833.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.833.0) Verify existing credentials and API clients. Review the linked breaking changes before updating. Keep your saved template and compare configuration options. Review changed environment variables. Verify port mappings and client URLs. Verify your PostgreSQL backup.&#xD;
-- [v0.60.837.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.837.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify port mappings and client URLs. Verify your PostgreSQL backup.&#xD;
-- [v0.60.839.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.839.0) Verify your PostgreSQL backup.&#xD;
-- [v0.60.841.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.841.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.843.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.843.0) Verify your PostgreSQL backup.&#xD;
-- [v0.60.844.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.844.0)&#xD;
-- [v0.60.849.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.849.0) Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.851.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.851.0) Review the linked breaking changes before updating. Keep your saved template and compare configuration options. Check container settings and persistent storage. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.853.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.853.0) Verify existing credentials and API clients. Keep your saved template and compare configuration options. Check container settings and persistent storage. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Confirm every data directory maps to durable storage.&#xD;
-- [v0.60.855.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.855.0) Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.857.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.857.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.862.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.862.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.865.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.865.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup. Confirm every data directory maps to durable storage.&#xD;
-- [v0.60.868.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.868.0) Keep your saved template and compare configuration options. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.871.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.871.0) Verify existing credentials and API clients. Review the linked breaking changes before updating. Keep your saved template and compare configuration options. Check container settings and persistent storage. Review changed environment variables. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.873.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.873.0) Keep your saved template and compare configuration options. Test data migration and restore before upgrading. Verify your PostgreSQL backup.&#xD;
-- [v0.60.875.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.875.0) Keep your saved template and compare configuration options.&#xD;
-- [v0.60.879.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.879.0) Keep your saved template and compare configuration options. Review changed environment variables. Verify email settings. Verify your PostgreSQL backup.&#xD;
-- [Selected source](https://github.com/garrytan/gbrain/commit/3ea8190929d1f83f6acae76b472099d510378aeb)</Changes>
+- Select the native Caddy image on ARM64 (#114)&#xD;
+- Gitignore .hermes and .worktrees&#xD;
+- Bump gbrain to v0.60.615.0 (#99)&#xD;
+- Bump gbrain to v0.60.626.0 (#100)&#xD;
+- Bump gbrain to v0.60.712.0 (#104)&#xD;
+- Bump gbrain to v0.60.721.0 (#105)&#xD;
+- Bump gbrain to v0.60.725.0 (#106)&#xD;
+- Bump gbrain to v0.60.733.0 (#107)&#xD;
+- Bump gbrain to v0.60.737.0 (#108)&#xD;
+- Bump gbrain to v0.60.740.0 (#109)&#xD;
+- Bump gbrain to v0.60.747.0 (#110)&#xD;
+- Bump gbrain to v0.60.756.0 (#111)&#xD;
+- Bump gbrain to v0.60.764.0 (#115)&#xD;
+- Qualify GBrain upgrade writes in fleet integration checks (#112)&#xD;
+- Adopt the fleet-wide required unit suite (#113)</Changes>
   <Category>AI Tools:Utilities</Category>
   <WebUI>https://[IP]:[PORT:3132]</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/wgross19/awesome-unraid/main/gbrain-aio.xml</TemplateURL>
