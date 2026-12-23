@@ -102,7 +102,7 @@ server=$!
 trap stop_children TERM INT HUP
 # Wait for the native listener behind the closed proxy. GNU timeout also
 # bounds hung database queries, native commands and their subprocesses.
-timeout -k 2 35 gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" bash -ec '
+timeout -k 2 165 gosu gbrain env HOME="${GBRAIN_HOME:-/var/lib/gbrain}" bash -ec '
 	until curl -q --noproxy "*" -fsS --max-time 2 http://127.0.0.1:3131/health >/dev/null 2>&1; do
 		sleep 1
 	done

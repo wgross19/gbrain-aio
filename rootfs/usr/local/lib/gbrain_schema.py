@@ -1,5 +1,6 @@
 """Require the original database and native embedding identity before startup."""
 
+import hashlib
 import json
 import os
 import sys
@@ -32,7 +33,8 @@ def database():
                AND current_setting('server_version_num')::integer / 10000 = 17
                AND inet_server_addr() = '127.0.0.1'::inet
                AND EXISTS (SELECT FROM pg_extension WHERE extname='vector')
-               FROM pg_database WHERE datname = current_database()""") == "t",
+               FROM pg_database WHERE datname = current_database()""")
+        == "t",
         ACCESS_ERROR,
     )
 
@@ -75,7 +77,8 @@ def check_embedding(config, snapshot, env):
 
 
 def snapshot():
-    return json.loads(sql("""
+    return json.loads(
+        sql("""
         WITH saved AS (SELECT
            (SELECT value FROM public.config WHERE key='embedding_model') AS model,
            (SELECT value FROM public.config WHERE key='embedding_dimensions') AS dims)
@@ -95,7 +98,8 @@ def snapshot():
           'needs_mount',EXISTS(SELECT FROM public.sources WHERE local_path IN ('/my-brain','/source/brain')),
           'needs_legacy',EXISTS(SELECT FROM public.sources WHERE local_path='/my-brain')
         ) FROM saved
-    """))
+    """)
+    )
 
 
 def validate_sources(paths):
@@ -155,6 +159,30 @@ def record_runtime():
     # Only after native setup has returned successfully. Replacing a
     # container on the same release can resume that release's own work.
     version = current_schema()
+    # The HTTP listener itself can consume a pending embedding. Refuse an
+    # unverified route before starting it, even behind the closed proxy.
+    from gbrain_setup import HELD, RUN, UNVERIFIED, private_record, retry_endpoint
+
+    if (
+        os.path.lexists(RUN / "awaiting-import")
+        and read(home() / "aio-status.json") == HELD
+    ):
+        pending = sql(
+            "SELECT EXISTS (SELECT FROM public.persistence_effects "
+            "WHERE kind='embedding' AND (" + OPEN_EFFECT + "))"
+        )
+        require(pending in ("t", "f"), MODEL_ERROR)
+        if pending == "t":
+            endpoint = retry_endpoint()
+            # An interrupted recovery must not send pending work to a
+            # different provider, even when both addresses are local.
+            path = home() / UNVERIFIED
+            if os.path.lexists(path):
+                prior, _ = private_record(path)
+                require(
+                    prior["route"] == hashlib.sha256(endpoint.encode()).hexdigest(),
+                    "Restore the original Ollama endpoint before retrying pending work.",
+                )
     if not runtime_matches(version):
         save(home() / "aio-runtime.json", {"native": release(), "schema": version})
 
@@ -178,17 +206,55 @@ OPEN_EFFECT = """state IN ('queued','running') OR recovery IS NOT NULL
                          AND data @> '{"parked":[{"error_code":"withdrawal_mirror_failed"}]}'::jsonb)"""
 
 
+# Only the current, single-page write can extend the historical retry.
+# Bind revision and page to the receipt, even if a slug is later reused.
 MATCH_EFFECT = """
-    e.recovery IS NULL AND e.kind IN ('git','links') AND EXISTS (
+    e.recovery IS NULL AND e.kind IN ('git','links','embedding','facts-backstop')
+    AND EXISTS (
         SELECT FROM public.persistence_requests r
         JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
         JOIN public.persistence_source_bindings b ON b.source_id=s.id
             AND b.source_incarnation=s.incarnation AND b.worktree_id=r.worktree_id
         WHERE r.id=e.request_id AND r.source_id='my-brain'
           AND e.source_id=r.source_id AND e.source_incarnation=r.source_incarnation
-          AND e.worktree_id=r.worktree_id AND r.state='committed' AND r.recovery IS NULL)
+          AND e.worktree_id=r.worktree_id AND r.state='committed' AND r.recovery IS NULL
+          AND (e.kind IN ('git','links') OR (
+              r.operation='put_page' AND r.slug=e.data->>'slug'
+              AND NOT (e.data ?| ARRAY['source_scan','targets','parked'])
+              AND (e.kind='embedding' OR e.data->>'visibility'='private')
+              AND EXISTS (SELECT FROM public.pages p WHERE p.source_id=e.source_id
+                  AND p.slug=r.slug AND p.deleted_at IS NULL
+                  AND to_jsonb(p.id)=e.data->'page_id' AND p.knowledge_revision=e.revision))))
 """
-EFFECT_KEYS = "json_agg(json_build_array(e.id,e.request_id,e.kind) ORDER BY e.id)"
+EFFECT_KEYS = """json_agg(CASE WHEN e.kind IN ('git','links')
+    THEN json_build_array(e.id,e.request_id,e.kind)
+    ELSE json_build_array(e.id,e.request_id,e.kind,e.revision,e.data->'page_id')
+    END ORDER BY e.id)"""
+
+# A completed embedding effect can also mean "skipped". Check actual vectors.
+# A facts effect completes on durable handoff. The worker stays paused.
+VERIFIED_OUTCOME = """
+    AND CASE e.kind
+    WHEN 'embedding' THEN e.outcome='{}'::jsonb AND EXISTS (
+        SELECT FROM public.pages p JOIN public.content_chunks c ON c.page_id=p.id
+        WHERE to_jsonb(p.id)=e.data->'page_id' AND p.source_id=e.source_id
+          AND p.slug=e.data->>'slug' AND p.knowledge_revision=e.revision
+          AND c.retired_generation IS NULL AND c.modality='text'
+        GROUP BY p.id
+        HAVING bool_and((c.embedding IS NOT NULL AND c.embedded_at IS NOT NULL
+          AND c.embedding_pending_since IS NULL AND c.embedded_text_hash=md5(c.chunk_text)
+          AND c.model=(SELECT value FROM public.config WHERE key='embedding_model')
+          AND vector_dims(c.embedding)::text=(SELECT value FROM public.config WHERE key='embedding_dimensions')
+          AND p.embedding_signature=c.model || ':' || vector_dims(c.embedding)::text) IS TRUE))
+    WHEN 'facts-backstop' THEN e.outcome->>'facts'='queued' AND EXISTS (
+        SELECT FROM public.minion_jobs j WHERE j.name='facts-absorb'
+          AND j.queue='default' AND j.status='waiting' AND to_jsonb(j.id)=e.outcome->'job_id'
+          AND j.idempotency_key='facts-absorb:write:' || e.request_id::text
+          AND j.data @> jsonb_build_object('sourceId',e.source_id,'slug',e.data->>'slug',
+              'source','mcp:put_page','page_id',e.data->'page_id','revision',e.revision,
+              'persistence_request_id',e.request_id,'visibility','private','remote_write',true))
+    ELSE e.kind IN ('git','links') END
+"""
 
 
 # Assemble the fixed statements once. Only psql's quoted ids variable
@@ -223,6 +289,7 @@ _COMMITTED_EFFECTS_PARTS = (
     "WHERE e.state='committed' AND e.id IN",
     "(SELECT json_array_elements_text(:'ids'::json)::bigint) AND",
     MATCH_EFFECT,
+    VERIFIED_OUTCOME,
 )
 COMMITTED_EFFECTS = "\n".join(_COMMITTED_EFFECTS_PARTS)
 
