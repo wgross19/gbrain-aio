@@ -234,7 +234,7 @@ def test_retry_service_lifecycle(tmp_path):
     import time
 
     tail = _http().split("# Keep the normal exec path", 1)[1].split("\n", 1)[1]
-    assert "timeout -k 2 35 gosu gbrain" in tail  # nosec B101
+    assert "timeout -k 2 165 gosu gbrain" in tail  # nosec B101
     for result in ("pass", "timeout", "terminate"):
         work = tmp_path / result
         run = work / "gbrain-aio"

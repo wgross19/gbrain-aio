@@ -293,6 +293,8 @@ def pending(legacy, monkeypatch):
     old = setup.sql
 
     def query(statement, **kw):
+        if "key='embedding_columns'" in statement:
+            return evidence.get("safe_columns", "t")
         if statement == setup.GRANTS:
             return evidence.get("grants", "a" * 64)
         if "WITH pending" in statement:
@@ -308,7 +310,7 @@ def pending(legacy, monkeypatch):
                 "work", json.dumps([[1, "r", "git"], [2, "r", "links"]])
             )
         if "json_array_elements_text" in statement:
-            assert kw["ids"] == "[1, 2]"  # nosec B101
+            assert kw["ids"] == evidence.get("ids", "[1, 2]")  # nosec B101
             return evidence.get(
                 "done", json.dumps([[1, "r", "git"], [2, "r", "links"]])
             )
@@ -476,3 +478,182 @@ def test_new_setup_cannot_reuse_retry(pending):
     setup.main()
     assert not (run / setup.RETRY).exists()  # nosec B101
     assert (run / "awaiting-import").exists()  # nosec B101
+
+
+@pytest.fixture()
+def mixed(pending, monkeypatch):
+    _, _, _, _, evidence = pending
+    for key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "OLLAMA_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    config = setup.home() / "config.json"
+    setup.save(
+        config,
+        dict(
+            setup.read(config),
+            embedding_model="ollama:embeddinggemma",
+            provider_base_urls={"ollama": "http://127.0.0.1:11434/v1"},
+        ),
+    )
+    rev = "11111111-1111-4111-8111-111111111111"
+    keys = [
+        [1, "r", "git"],
+        [2, "r", "links"],
+        [3, "r", "embedding", rev, 9],
+        [4, "r", "facts-backstop", rev, 9],
+    ]
+    evidence.update(ids="[1, 2, 3, 4]", work=json.dumps(keys), done=json.dumps(keys))
+    return evidence
+
+
+def test_mixed_postcommit(mixed):
+    setup.main()
+    assert (setup.RUN / setup.RETRY).is_file()  # nosec B101
+    mixed["quiet"] = "t"
+    setup.retry_legacy()
+    assert setup.pending_import()  # nosec B101
+    assert setup.read(setup.home() / "aio-status.json")["scoped_access"]  # nosec B101
+    assert not any(
+        (setup.RUN / name).exists()
+        for name in ("scheduled", "ready", "verified", "awaiting-import")
+    )  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["endpoint", "key", "revision", "page", "missing", "model", "proxy", "owner"],
+)
+def test_mixed_proof_rechecked(mixed, monkeypatch, fault):
+    setup.main()
+    mixed["quiet"] = "t"
+    config = setup.home() / "config.json"
+    if fault == "endpoint":
+        setup.save(
+            config,
+            dict(
+                setup.read(config),
+                provider_base_urls={"ollama": "http://192.168.1.2:11434/v1"},
+            ),
+        )
+    elif fault == "key":
+        monkeypatch.setenv("OLLAMA_API_KEY", "fixture")
+    elif fault == "model":
+        setup.save(config, dict(setup.read(config), embedding_model="ollama:another"))
+    elif fault == "proxy":
+        monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example")
+    elif fault == "owner":
+        mixed["grants"] = "c" * 64
+    else:
+        proof = json.loads(mixed["done"])
+        if fault == "missing":
+            proof.pop()
+        elif fault == "revision":
+            proof[2][3] = "22222222-2222-4222-8222-222222222222"
+        else:
+            proof[3][4] = 8
+        mixed["done"] = json.dumps(proof)
+    with pytest.raises(setup.SetupError):
+        setup.retry_legacy()
+    assert (setup.RUN / "awaiting-import").is_file()  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"embedding_model": "ollama:unsafe:cloud"},
+        {"embedding_model": "other:external"},
+        {"embedding_image_ocr": True},
+        {"provider_base_urls": {"ollama": "https://external.example/v1"}},
+        {"embedding_disabled": True},
+    ],
+)
+def test_unsafe_embedding_stops_before_listener(mixed, monkeypatch, change):
+    config = setup.home() / "config.json"
+    setup.save(config, dict(setup.read(config), **change))
+    setup.main()
+    assert not (setup.RUN / setup.RETRY).exists()  # nosec B101
+    monkeypatch.setattr(schema, "sql", lambda _: "t")
+    with pytest.raises(setup.SetupError, match="verified local Ollama"):
+        schema.record_runtime()
+
+
+def test_retry_waits_for_native_lease(mixed, monkeypatch):
+    import time
+
+    elapsed = []
+
+    def step(seconds):
+        elapsed.append(seconds)
+        if len(elapsed) == 120:
+            mixed["quiet"] = "t"
+
+    monkeypatch.setattr(time, "sleep", step)
+    setup.main()
+    setup.retry_legacy()
+    assert sum(elapsed) == 121  # nosec B101
+    assert not (setup.home() / setup.UNVERIFIED).exists()  # nosec B101
+
+
+def test_retry_incomplete_stays_paused_on_second_boot(mixed):
+    setup.main()
+    mixed.update(quiet="t", done="[]")
+    with pytest.raises(setup.SetupError):
+        setup.retry_legacy()
+    setup.main()
+    assert (setup.home() / setup.UNVERIFIED).exists()  # nosec B101
+    assert (setup.RUN / "awaiting-import").is_file()  # nosec B101
+    mixed.update(done=mixed["work"])
+    setup.main()
+    assert not (setup.home() / setup.UNVERIFIED).exists()  # nosec B101
+    assert not (setup.RUN / "awaiting-import").exists()  # nosec B101
+    assert setup.pending_import()  # nosec B101
+
+
+def test_retry_unknown_database_route(mixed, monkeypatch):
+    mixed["safe_columns"] = "f"
+    setup.main()
+    assert not (setup.RUN / setup.RETRY).exists()  # nosec B101
+    monkeypatch.setattr(schema, "sql", lambda _: "t")
+    with pytest.raises(setup.SetupError, match="verified local Ollama"):
+        schema.record_runtime()
+
+
+def test_unrelated_review_does_not_consume_retry_checks(mixed, monkeypatch):
+    setup.main()
+    setup.save(setup.home() / "aio-status.json", {"state": "review"})
+    monkeypatch.setattr(schema, "sql", lambda _: pytest.fail("unrelated review"))
+    schema.record_runtime()
+
+
+def test_pending_embedding_keeps_original_route_across_boots(mixed, monkeypatch):
+    setup.main()
+    assert (setup.home() / setup.UNVERIFIED).is_file()  # nosec B101
+
+    def before_listener():
+        with monkeypatch.context() as listener:
+            listener.setattr(schema, "sql", lambda _: "t")
+            schema.record_runtime()
+
+    before_listener()
+    config = setup.home() / "config.json"
+    original = setup.read(config)
+    setup.save(
+        config,
+        dict(original, provider_base_urls={"ollama": "http://192.168.1.2:11434/v1"}),
+    )
+    setup.main()
+    assert not (setup.RUN / setup.RETRY).exists()  # nosec B101
+    assert (setup.RUN / "awaiting-import").exists()  # nosec B101
+    with pytest.raises(setup.SetupError, match="original Ollama"):
+        before_listener()
+    setup.save(config, original)
+    setup.main()
+    before_listener()
+    assert (setup.RUN / setup.RETRY).is_file()  # nosec B101

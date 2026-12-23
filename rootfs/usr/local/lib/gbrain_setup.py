@@ -1069,6 +1069,10 @@ def legacy_scoped_access(rows, mount, source, writer_path, *, arm=False):
         original = legacy_graph_files(mount, owned=True)
         receipt, _ = private_record(RUN / BACKUP_PROOF)
         require_quiet()
+        if os.path.lexists(home() / UNVERIFIED):
+            # A second boot cannot erase evidence of an unsuccessful check.
+            prior, _ = private_record(home() / UNVERIFIED)
+            verify_effects(prior)
         evidence = sql(
             LEGACY_CLIENT + LEGACY_PRIVATE,
             target=source,
@@ -1112,6 +1116,7 @@ def legacy_scoped_access(rows, mount, source, writer_path, *, arm=False):
 # One service invocation only. Never persist a retry across first boot or use
 # a retry receipt as permission. Re-run the ordinary access checks at the end.
 RETRY = "legacy-retry.json"
+UNVERIFIED = "aio-unverified-write.json"
 HELD = {"state": "legacy_import_pending", "source": "my-brain"}
 CHANGED = "Historical access evidence changed. Keep clients paused."
 GRANTS = """
@@ -1119,6 +1124,45 @@ SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(c) ORDER BY c.client_id)::tex
                                 'UTF8')), 'hex')
 FROM public.oauth_clients c
 """
+
+
+def retry_endpoint():
+    from gbrain_index import ollama_endpoint, text_only
+    from gbrain_settings import automatic_embedding, ollama_url
+
+    config = read(home() / "config.json")
+    model = config.get("embedding_model")
+    url = ollama_endpoint(config)
+    require(
+        isinstance(model, str)
+        and isinstance(url, str)
+        and not config.get("embedding_disabled")
+        and text_only(config)
+        and not config.get("embedding_columns")
+        and config.get("search_embedding_column", "embedding") == "embedding"
+        and sql(
+            """SELECT NOT EXISTS (SELECT FROM public.config
+            WHERE (key IN ('embedding_multimodal','embedding_image_ocr')
+                   AND value IS DISTINCT FROM 'false')
+               OR key='embedding_columns'
+               OR (key='search_embedding_column' AND value IS DISTINCT FROM 'embedding'))"""
+        )
+        == "t"
+        and automatic_embedding(model, url, os.environ)
+        and not any(
+            os.environ.get(k)
+            for k in (
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            )
+        ),
+        "Pending historical embeddings require a verified local Ollama route. Keep clients paused.",
+    )
+    return ollama_url(url)
 
 
 def retry_identity(mount, original, receipt):
@@ -1150,11 +1194,23 @@ def effect_ids(keys):
     for key in keys:
         require(
             isinstance(key, list)
-            and len(key) == 3
+            and len(key) in (3, 5)
             and type(key[0]) is int
             and key[0] > 0
             and isinstance(key[1], str)
-            and key[2] in ("git", "links"),
+            and (
+                (len(key) == 3 and key[2] in ("git", "links"))
+                or (
+                    len(key) == 5
+                    and key[2] in ("embedding", "facts-backstop")
+                    and isinstance(key[3], str)
+                    and re.fullmatch(
+                        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", key[3]
+                    )
+                    and type(key[4]) is int
+                    and key[4] > 0
+                )
+            ),
             CHANGED,
         )
         ids.append(key[0])
@@ -1162,26 +1218,71 @@ def effect_ids(keys):
     return ids
 
 
+def route_digest(keys):
+    if any(key[2] == "embedding" for key in keys):
+        return hashlib.sha256(retry_endpoint().encode()).hexdigest()
+    return None
+
+
 def arm_retry(mount, original, receipt):
     from gbrain_schema import PENDING_EFFECTS
 
-    # Only post-commit Git and link effects on this private incarnation.
+    # Only verified post-commit work on this private incarnation.
     # Any recovery, projection, different source or nonterminal write vetoes it.
     identity = retry_identity(mount, original, receipt)
-    keys = json.loads(sql(PENDING_EFFECTS))
+    raw = sql(PENDING_EFFECTS)
+    if not raw:
+        print(
+            "Historical recovery refused: ineligible work or changed source.",
+            file=sys.stderr,
+        )
+        raise SetupError(CHANGED)
+    keys = json.loads(raw)
     effect_ids(keys)
-    save(RUN / RETRY, {"version": 1, "identity": identity, "keys": keys})
+    ticket = {
+        "version": 2,
+        "identity": identity,
+        "keys": keys,
+        "route": route_digest(keys),
+    }
+    # Keep only a veto across boots. A new supervisor ticket always requires
+    # fresh admission. Never discard previous unfinished proof on a retry.
+    path = home() / UNVERIFIED
+    if os.path.lexists(path):
+        prior, _ = private_record(path)
+        require(all(key in prior["keys"] for key in keys), CHANGED)
+        require(
+            prior["identity"] == identity
+            and prior["route"] == route_digest(prior["keys"]),
+            CHANGED,
+        )
+    elif any(len(key) == 5 for key in keys):
+        atomic(path, json.dumps(ticket).encode(), replace=False)
+    save(RUN / RETRY, ticket)
 
 
-def confirm_retry(ticket):
+def verify_effects(ticket):
     from gbrain_schema import COMMITTED_EFFECTS
 
+    ids = effect_ids(ticket["keys"])
     original = legacy_graph_files(MOUNT, owned=True)
     receipt, _ = private_record(RUN / BACKUP_PROOF)
     require(
-        ticket["version"] == 1
+        ticket["version"] == 2
         and ticket["identity"] == retry_identity(MOUNT, original, receipt)
-        and read(home() / "aio-status.json") == HELD
+        and ticket["route"] == route_digest(ticket["keys"]),
+        CHANGED,
+    )
+    # New permissions, vanished rows or failed effects may never unlock MCP.
+    require(
+        json.loads(sql(COMMITTED_EFFECTS, ids=json.dumps(ids))) == ticket["keys"],
+        "Historical recovery could not verify the original effects, vectors or facts handoff.",
+    )
+
+
+def confirm_retry(ticket):
+    require(
+        read(home() / "aio-status.json") == HELD
         and empty_marker(RUN / "awaiting-import")
         and all(
             not os.path.lexists(RUN / name)
@@ -1189,12 +1290,7 @@ def confirm_retry(ticket):
         ),
         CHANGED,
     )
-    # New permissions, vanished rows or failed effects may never unlock MCP.
-    ids = effect_ids(ticket["keys"])
-    require(
-        json.loads(sql(COMMITTED_EFFECTS, ids=json.dumps(ids))) == ticket["keys"],
-        CHANGED,
-    )
+    verify_effects(ticket)
 
 
 def retry_legacy():
@@ -1208,7 +1304,10 @@ def retry_legacy():
         (RUN / RETRY).unlink()
         # A separate process timeout also bounds slow or wedged native calls.
         clean = 0
-        for _ in range(20):
+        # A new container cannot reclaim another PID namespace's two-minute
+        # native effect lease early. Never shorten or change that lease.
+        wait = 150 if any(len(k) == 5 for k in ticket["keys"]) else 20
+        for _ in range(wait):
             time.sleep(1)
             try:
                 require_quiet()
@@ -1228,6 +1327,7 @@ def retry_legacy():
         )
         confirm_retry(ticket)
         require_quiet()
+        (home() / UNVERIFIED).unlink(missing_ok=True)
         save(home() / "aio-status.json", dict(HELD, scoped_access=True))
         (RUN / "awaiting-import").unlink()
 
@@ -1388,7 +1488,8 @@ def boot(mount, run):
             status["scoped_access"] = True
         save(home() / "aio-status.json", status)
         if status.get("scoped_access"):
-            # Keep every durable marker. No first index, scheduler or rotation.
+            (home() / UNVERIFIED).unlink(missing_ok=True)
+            # Keep every durable import marker. No first index, scheduler or rotation.
             (run / "awaiting-import").unlink()
         print(
             "Legacy import paused. Review pending sync and graph work before restarting.",
