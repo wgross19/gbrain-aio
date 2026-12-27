@@ -368,7 +368,8 @@ def test_newer_or_disconnected_schema(monkeypatch, actual, status):
         "ok",
     ),
 )
-def test_guarded_migration(tmp_path, monkeypatch, saved, error):
+@pytest.mark.parametrize("start,target", [(331, 354), (358, 362)])
+def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
     cfg, data = saved
     monkeypatch.setenv("GBRAIN_HOME", str(tmp_path))
     monkeypatch.setenv("GBRAIN_DATABASE_URL", "bundled")
@@ -377,7 +378,13 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
     schema.home().mkdir()
     cfg.update(engine="postgres", database_url="other" if error == "url" else "bundled")
     (schema.home() / "config.json").write_text(json.dumps(cfg))
-    state = {"version": 349 if error == "unknown" else 331, "calls": 0}
+    if error == "unknown":
+        # Refuse both an unknown starting schema and an unreviewed destination.
+        if start == 358:
+            target = 363
+        else:
+            start = 349
+    state = {"version": start, "calls": 0}
 
     def probe(query):
         if "persistence_requests" in query and (
@@ -393,7 +400,7 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
         assert (
             error != "queue"
         ), "Do not start the native CLI before checking outstanding work"  # nosec B101
-        return 354
+        return target
 
     monkeypatch.setattr(schema, "latest_schema", latest)
 
@@ -407,11 +414,14 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error):
     def migrate(*args, **kwargs):
         assert args == ("init", "--migrate-only", "--json")  # nosec B101
         marker = schema.home() / "aio-migration.json"
-        assert json.loads(marker.read_text()) == {"from": 331, "to": 354}  # nosec B101
+        assert json.loads(marker.read_text()) == {
+            "from": start,
+            "to": target,
+        }  # nosec B101
         assert marker.stat().st_mode & 0o777 == 0o600  # nosec B101
         state["calls"] += 1
         if error != "partial":
-            state["version"] = 354
+            state["version"] = target
         return json.dumps(
             {
                 "status": "failed" if error == "report" else "success",
