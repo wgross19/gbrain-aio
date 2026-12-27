@@ -107,11 +107,10 @@ Daily Backups defaults to off. Set `AIO_BACKUP_ENABLED=true` after a successful 
 
 <!-- fleet:upgrade -->
 
-## Updating to v0.60.881.0-aio.1
+## Updating to v0.60.890.0-aio.1
 
 - **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.
-- **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only. If you already run the last dual-platform manual image, pin `dub19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086` or `ghcr.io/wgross19/gbrain-aio:sha-17b447a07dae69a60b79d58376404eccccb03086`. The ARM64 build of `v0.60.607.0-aio.1` cannot serve HTTPS.
-- **AMD64 on `v0.60.607.0-aio.1`** requires assisted preparation. Verify a separate cold copy and prepare its PostgreSQL ownership offline before upgrading. Never change ownership in place.
+- **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only.
 - While the original container is available, verify the source IDs, grants and writer reservation. Preserve its parent record before removing the container. Stop if ownership is missing or conflicts.
 - Verify a separate restore using the matching old image, PostgreSQL data, entire GBrain home, Caddy identity, credentials and actual document share including hidden files and Git history.
 - Keep the original embedding model and dimensions. Treat a model change as a separate migration even when dimensions match.
