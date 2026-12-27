@@ -383,7 +383,10 @@ def validate():
     if version < latest:
         if same_runtime:
             require_quiet()
-        require(version in {294, 331, 343}, SCHEMA_ERROR)
+        require(
+            version in {294, 331, 343} or (version, latest) == (358, 362),
+            SCHEMA_ERROR,
+        )
         start_migration(marker, version, latest)
         print(
             f"Applying native GBrain schema migrations from {version} to {latest}.",
