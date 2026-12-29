@@ -97,7 +97,11 @@ def imported(request, monkeypatch):
                     coordination_path=f"/{name}",
                 )
             return json.dumps(current)
-        assert params == {"target": "brain", "owner": "original", "mount": str(mount)}  # nosec B101
+        assert params == {
+            "target": "brain",
+            "owner": "original",
+            "mount": str(mount),
+        }  # nosec B101
         for check in (
             "status='completed'",
             "data->>'sourceId'=:'target'",
