@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.60.893.0-aio.1 - 2026-12-29
+
+- **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.
+- **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only.
+- While the original container is available, verify the source IDs, grants and writer reservation. Preserve its parent record before removing the container. Stop if ownership is missing or conflicts.
+- Verify a separate restore using the matching old image, PostgreSQL data, entire GBrain home, Caddy identity, credentials and actual document share including hidden files and Git history.
+- Keep the original embedding model and dimensions. Treat a model change as a separate migration even when dimensions match.
+
+### gbrain-aio upgrade from v0.60.890.0-aio.1
+
+Updates the bundled application to v0.60.893.0. This includes 1 upstream releases.
+
+### Before updating
+
+- Save your Unraid template and verify a backup of each persistent directory.
+- Keep your current paths, ports and credentials. Check the service after updating.
+- If recovery is needed, restore the matching data and image together. An older image cannot reverse a database migration.
+
+### Upstream changes
+
+- [v0.60.893.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.893.0) Keep your saved template and compare configuration options. Verify email settings. Test data migration and restore before upgrading. Verify port mappings and client URLs. Verify your PostgreSQL backup.
+
+[Selected source](https://github.com/garrytan/gbrain/commit/7a75cc05bfc7e82435feeac5cd20de68948e4ca4)
+
 ## v0.60.890.0-aio.1 - 2026-12-27
 
 - **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.
