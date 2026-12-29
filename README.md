@@ -4,7 +4,7 @@ Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and 
 
 **Existing installation?** Follow [Updating GBrain safely](docs/upgrading.md) first. Preserve the original storage layout, database password, bootstrap token, TLS identity and document share. Keep using your working image until the release covers your starting version. If your saved template includes `SOURCE_NAME` or `/my-brain`, [check the registered source](docs/upgrading.md#early-source-names) before changing any mappings.
 
-For a .881 installation, check the [schema 358 upgrade path](docs/upgrading.md#which-path-applies) and keep a complete recovery copy.
+For .881 and .890 installations, check the [schema upgrade paths](docs/upgrading.md#which-path-applies) and keep a complete recovery copy. Schema 364 support is under test in source builds.
 
 **Multi-source upgrades from older wrappers.** This source change is unreleased. If the original `brain` checkout finished its first sync but graph work remains, [the startup checks](docs/upgrading.md#completed-sync-with-multiple-sources) can restore authenticated client access. Look for `existing_configuration` with `graph_pending` and `scoped_access` both true. Keep independent backups while automation is paused. [Verify each writer, embedding and Git outcome after recreation](docs/upgrading.md#verify-writes-after-the-first-restart).
 
