@@ -6,6 +6,8 @@ Run [GBrain](https://github.com/garrytan/gbrain) as a hosted knowledge base and 
 
 For a .881 installation, check the [schema 358 upgrade path](docs/upgrading.md#which-path-applies) and keep a complete recovery copy.
 
+**Multi-source upgrades from older wrappers.** This source change is unreleased. If the original `brain` checkout finished its first sync but graph work remains, [the startup checks](docs/upgrading.md#completed-sync-with-multiple-sources) can restore authenticated client access. Look for `existing_configuration` with `graph_pending` and `scoped_access` both true. Keep independent backups while automation is paused. [Verify each writer, embedding and Git outcome after recreation](docs/upgrading.md#verify-writes-after-the-first-restart).
+
 In the source build, an older private `my-brain` checkout may regain authenticated access while `legacy_import_pending` remains visible. Check [what stays paused](docs/upgrading.md#historical-import-hold) before relying on scheduled backups. Before restarting after an edit, stop new writes and [check that native work has finished](docs/upgrading.md#check-for-unfinished-writes). After an interrupted edit, the wrapper can briefly pause client requests while GBrain finishes local embeddings and queues private facts. Fact extraction and scheduled backups stay paused during the historical import hold. [Check the recovery limits](docs/upgrading.md#historical-import-hold) if requests still return HTTP 503.
 
 **New installation?** Use the [published Community Applications listing](https://github.com/wgross19/awesome-unraid/blob/main/gbrain-aio.xml). The [source template](gbrain-aio.xml) contains changes that can precede distribution. The published listing currently requires a password.
