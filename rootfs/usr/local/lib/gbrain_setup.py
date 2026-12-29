@@ -930,7 +930,7 @@ def pending_import():
     )
 
 
-def legacy_graph_files(mount, *, owned=False):
+def legacy_graph_files(mount, *, owned=False, completed=False):
     """Fingerprint the old graph hold without opening a document or changing a marker."""
     reason = "Unverified legacy graph state."
     target = mount.resolve(strict=True)
@@ -960,7 +960,22 @@ def legacy_graph_files(mount, *, owned=False):
         ),
         reason,
     )
-    if owned:
+    modes = (0o600, 0o640, 0o644)
+    if completed:
+        # Older Unraid installs can have writable receipts inside a private
+        # home. Never trust those modes elsewhere or as proof of a sync.
+        directory = home().lstat()
+        require(
+            target == MOUNT
+            and standalone_git(target)
+            and stat.S_ISDIR(directory.st_mode)
+            and directory.st_uid == os.geteuid()
+            and stat.S_IMODE(directory.st_mode) == 0o700
+            and not os.path.lexists(home() / UNVERIFIED),
+            reason,
+        )
+        modes += (0o666,)
+    elif owned:
         require(target == HISTORIC and standalone_git(target), reason)
     else:
         require_unowned(target)
@@ -983,7 +998,7 @@ def legacy_graph_files(mount, *, owned=False):
             and info.st_nlink == 1
             and info.st_uid == os.geteuid()
             and info.st_gid == os.getegid()
-            and stat.S_IMODE(info.st_mode) in (0o600, 0o640, 0o644)
+            and stat.S_IMODE(info.st_mode) in modes
             and info.st_size == (2 if name == "first-sync.job" else 0),
             reason,
         )
@@ -1001,9 +1016,9 @@ def legacy_graph_files(mount, *, owned=False):
     return target, info.st_dev, info.st_ino, result
 
 
-# Both historical paths require a scoped client and the failed wrong-source job.
+# Require existing scoped credentials and check outstanding work on every path.
 # Only a fact job tied to a committed write on this incarnation can stay queued.
-LEGACY_CLIENT = """
+SCOPED_CLIENT = """
     SELECT EXISTS (SELECT FROM public.oauth_clients
       WHERE source_id=:'target' AND source_grant IS NULL
         AND federated_read=ARRAY[:'target']::text[]
@@ -1012,9 +1027,13 @@ LEGACY_CLIENT = """
         AND 'read'=ANY(string_to_array(scope, ' '))
         AND (coalesce(client_secret_expires_at,0)=0
              OR client_secret_expires_at>extract(epoch FROM now())))
+"""
+WRONG_SOURCE = """
     AND EXISTS (SELECT FROM public.minion_jobs
       WHERE name='sync' AND status='dead' AND data->>'sourceId'='brain'
         AND idempotency_key='first-boot-sync:brain')
+"""
+QUIET_JOBS = """
     AND NOT EXISTS (SELECT FROM public.minion_jobs j
       WHERE j.status NOT IN ('completed','failed','cancelled','dead')
         AND (j.name='facts-absorb' AND j.status IN ('delayed','waiting')
@@ -1029,6 +1048,7 @@ LEGACY_CLIENT = """
               AND j.idempotency_key='facts-absorb:write:' || r.id::text
               AND r.recovery IS NULL)) IS NOT TRUE)
 """
+LEGACY_CLIENT = SCOPED_CLIENT + WRONG_SOURCE + QUIET_JOBS
 LEGACY_PRIVATE = """
             AND EXISTS (SELECT FROM public.sources
               WHERE id=:'target' AND config->'federated'='false'::jsonb)
@@ -1044,6 +1064,141 @@ LEGACY_INTERNAL = """
                 AND NOT EXISTS (SELECT FROM public.config
                   WHERE key='sources.default' AND value NOT IN ('','default'))
             """
+
+
+# A completed first sync is distinct from the failed wrong-source case.
+# Bind every local source to its current incarnation and the same owner.
+COMPLETED_IMPORT = """
+    AND (SELECT count(*)=1 AND bool_and(name='sync' AND status='completed'
+         AND data->>'sourceId'=:'target') IS TRUE FROM public.minion_jobs
+         WHERE idempotency_key='first-boot-sync:' || :'target')
+    AND EXISTS (SELECT FROM public.pages WHERE source_id=:'target'
+        AND deleted_at IS NULL AND nullif(source_path,'') IS NOT NULL)
+    AND EXISTS (SELECT FROM public.sources WHERE id=:'target'
+        AND last_commit ~ '^[0-9a-f]{40}$' AND local_path=:'mount')
+    AND NOT EXISTS (SELECT FROM public.sources s
+        WHERE s.archived IS NOT FALSE OR s.config->>'mirror_read_only'='true'
+        OR (s.local_path IS NOT NULL AND NOT EXISTS (
+            SELECT FROM public.persistence_source_bindings b
+            JOIN public.persistence_worktrees w ON w.id=b.worktree_id
+            JOIN public.persistence_host_bindings h
+              ON h.worktree_id=w.id AND h.host_id=w.owner_host_id
+            WHERE b.source_id=s.id AND b.source_incarnation=s.incarnation
+              AND w.state='active' AND w.owner_host_id=:'owner'
+              AND h.local_path=s.local_path)))
+    AND NOT EXISTS (SELECT FROM public.config c WHERE c.key='sources.default'
+        AND c.value<>'' AND NOT EXISTS (
+            SELECT FROM public.sources s WHERE s.id=c.value AND NOT s.archived))
+"""
+
+
+# The single-source exception above deliberately stays target-only. For a
+# completed import, every waiting fact job must instead prove its own local
+# source, incarnation, worktree and committed native MCP request.
+COMPLETED_JOBS = """
+    AND NOT EXISTS (SELECT FROM public.minion_jobs j
+      WHERE j.status NOT IN ('completed','failed','cancelled','dead')
+        AND (j.name='facts-absorb' AND j.status IN ('delayed','waiting')
+          AND j.queue='default' AND j.data->>'source'='mcp:put_page'
+          AND EXISTS (
+            SELECT FROM public.persistence_requests r
+            JOIN public.sources s ON s.id=r.source_id AND s.incarnation=r.source_incarnation
+            JOIN public.persistence_source_bindings b ON b.source_id=s.id
+              AND b.source_incarnation=s.incarnation AND b.worktree_id=r.worktree_id
+            WHERE r.id=(j.data->>'persistence_request_id')::uuid
+              AND s.local_path IS NOT NULL AND j.data->>'sourceId'=r.source_id
+              AND r.operation='put_page' AND r.state='committed' AND r.recovery IS NULL
+              AND j.data->>'slug'=r.slug
+              AND j.idempotency_key='facts-absorb:write:' || r.id::text)) IS NOT TRUE)
+"""
+
+
+def secondary_roots(rows, primary):
+    """Identify sibling checkouts without granting or repairing their writers."""
+    result = {}
+    for row in rows:
+        if row["local_path"] is None:
+            continue
+        source = row["id"]
+        check_source_id(source)
+        root = Path(row["local_path"])
+        require(
+            root.is_absolute()
+            and root.resolve(strict=True) == root
+            and root.is_dir()
+            and home() in root.parent.parents
+            and root.name == source
+            and not any(root in p.parents or p in root.parents for p in result),
+            BACKUP_ERROR,
+        )
+        stamp, raw = private_record(root / ".gbrain-owner.json")
+        parent, live = private_record(reservation(root))
+        binding = json.loads(sql(BACKUP_BINDING, source=source))
+        require(
+            stamp["version"] == parent["version"] == 1
+            and stamp["root"] == parent["root"] == binding["local_path"] == str(root)
+            and stamp["token"]
+            and stamp["token"] == parent["token"]
+            and stamp["worktreeId"] == parent["worktreeId"] == binding["worktree_id"]
+            and stamp["brainId"] == parent["brainId"] == primary["brain_id"]
+            and binding["brain_id"] == primary["brain_id"]
+            and binding["source_id"] == source
+            and parent["hostId"] == binding["owner_host_id"] == primary["owner_host_id"]
+            and parent["coordinationPath"] == binding["coordination_path"],
+            BACKUP_ERROR,
+        )
+        info = root.stat()
+        result[root] = (binding, raw, live, info.st_dev, info.st_ino)
+    return result
+
+
+def completed_graph_access(rows, mount, source, writer_path):
+    """Restore native client routes only. No import, worker or backup receipt."""
+    from gbrain_schema import require_quiet
+
+    try:
+        others = [r for r in rows if r["id"] != source]
+        if (
+            source != "brain"
+            or mount != MOUNT
+            or writer_path != str(mount)
+            or not others
+            or len({r["id"] for r in rows}) != len(rows)
+            or any(
+                r["archived"] is not False
+                or r["mirror_read_only"] is not False
+                or (r["id"] == source and r["local_path"] != writer_path)
+                for r in rows
+            )
+        ):
+            return False
+        original = legacy_graph_files(mount, completed=True)
+        receipt, _ = private_record(RUN / BACKUP_PROOF)
+        require_quiet()
+        current = json.loads(sql(BACKUP_BINDING, source=source))
+        siblings = secondary_roots(others, current)
+        if (
+            current["source_id"] != source
+            or receipt != backup_snapshot(mount, mount, current)
+            or sql(
+                SCOPED_CLIENT + COMPLETED_IMPORT + COMPLETED_JOBS,
+                target=source,
+                mount=writer_path,
+                owner=current["owner_host_id"],
+            )
+            != "t"
+        ):
+            return False
+        require_quiet()
+        return (
+            rows == sources()
+            and siblings == secondary_roots(others, current)
+            and current == json.loads(sql(BACKUP_BINDING, source=source))
+            and receipt == backup_snapshot(mount, mount, current)
+            and original == legacy_graph_files(mount, completed=True)
+        )
+    except (OSError, SetupError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def legacy_scoped_access(rows, mount, source, writer_path, *, arm=False):
@@ -1482,15 +1637,23 @@ def boot(mount, run):
             return
     if legacy_pending:
         status = {"state": "legacy_import_pending", "source": source}
-        if state is None and legacy_scoped_access(
+        if state is None and completed_graph_access(rows, mount, source, writer_path):
+            status.update(
+                state="existing_configuration", graph_pending=True, scoped_access=True
+            )
+        elif state is None and legacy_scoped_access(
             rows, mount, source, writer_path, arm=True
         ):
             status["scoped_access"] = True
         save(home() / "aio-status.json", status)
         if status.get("scoped_access"):
-            (home() / UNVERIFIED).unlink(missing_ok=True)
+            if not status.get("graph_pending"):
+                (home() / UNVERIFIED).unlink(missing_ok=True)
             # Keep every durable import marker. No first index, scheduler or rotation.
             (run / "awaiting-import").unlink()
+        if status.get("graph_pending"):
+            print("Existing import verified. Graph backfill and automation paused.")
+            return
         print(
             "Legacy import paused. Review pending sync and graph work before restarting.",
             file=sys.stderr,
