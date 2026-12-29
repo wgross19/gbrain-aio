@@ -384,7 +384,8 @@ def validate():
         if same_runtime:
             require_quiet()
         require(
-            version in {294, 331, 343} or (version, latest) == (358, 362),
+            version in {294, 331, 343}
+            or (version, latest) in {(358, 362), (358, 364), (362, 364)},
             SCHEMA_ERROR,
         )
         start_migration(marker, version, latest)

@@ -368,7 +368,9 @@ def test_newer_or_disconnected_schema(monkeypatch, actual, status):
         "ok",
     ),
 )
-@pytest.mark.parametrize("start,target", [(331, 354), (358, 362)])
+@pytest.mark.parametrize(
+    "start,target", [(331, 354), (358, 362), (358, 364), (362, 364)]
+)
 def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
     cfg, data = saved
     monkeypatch.setenv("GBRAIN_HOME", str(tmp_path))
@@ -380,7 +382,7 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
     (schema.home() / "config.json").write_text(json.dumps(cfg))
     if error == "unknown":
         # Refuse both an unknown starting schema and an unreviewed destination.
-        if start == 358:
+        if start in (358, 362):
             target = 363
         else:
             start = 349
