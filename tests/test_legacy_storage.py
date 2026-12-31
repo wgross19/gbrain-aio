@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from unittest.mock import Mock
@@ -361,6 +362,13 @@ def test_newer_or_disconnected_schema(monkeypatch, actual, status):
         "model",
         "queue",
         "queue_after",
+        "lost_vectors",
+        "some_vectors",
+        "lost_page",
+        "lost_chunk",
+        "crash_after_stamp",
+        "marker_changed",
+        "future",
         "partial",
         "report",
         "changed",
@@ -369,7 +377,8 @@ def test_newer_or_disconnected_schema(monkeypatch, actual, status):
     ),
 )
 @pytest.mark.parametrize(
-    "start,target", [(331, 354), (358, 362), (358, 364), (362, 364)]
+    "start,target",
+    [(294, 364), (331, 364), (343, 364), (358, 362), (358, 364), (362, 364)],
 )
 def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
     cfg, data = saved
@@ -386,9 +395,27 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
             target = 363
         else:
             start = 349
+    if error == "future":
+        target = 365
+    data["has_vectors"] = True
+    before = (schema.home() / "config.json").read_bytes()
     state = {"version": start, "calls": 0}
 
     def probe(query):
+        if "FROM public.content_chunks" in query:
+            assert (
+                "count(*) FILTER (WHERE embedding IS NOT NULL)" in query
+            )  # nosec B101
+            assert "FROM public.pages" in query  # nosec B101
+            counts = [10, 15, 11]
+            if state["calls"]:
+                if error == "some_vectors":
+                    counts[2] -= 1
+                if error == "lost_page":
+                    counts[0] -= 1
+                if error == "lost_chunk":
+                    counts[1] -= 1
+            return json.dumps(counts)
         if "persistence_requests" in query and (
             error == "queue" or (error == "queue_after" and state["calls"] > 0)
         ):
@@ -407,6 +434,8 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
     monkeypatch.setattr(schema, "latest_schema", latest)
 
     def snapshot_db():
+        if error == "lost_vectors" and state["calls"]:
+            return data | {"has_vectors": False}
         return data | {
             "conflict": error == "model" or (error == "changed" and state["calls"] > 0)
         }
@@ -424,6 +453,10 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
         state["calls"] += 1
         if error != "partial":
             state["version"] = target
+        if error == "crash_after_stamp":
+            raise schema.SetupError("Native migration interrupted")
+        if error == "marker_changed":
+            marker.write_text(json.dumps({"from": start, "to": target + 1}))
         return json.dumps(
             {
                 "status": "failed" if error == "report" else "success",
@@ -440,14 +473,20 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
         with pytest.raises(schema.SetupError):
             schema.validate()
     marker = schema.home() / "aio-migration.json"
-    if error in ("partial", "report", "changed", "queue_after"):
+    assert (schema.home() / "config.json").read_bytes() == before  # nosec B101
+    if state["calls"] and error != "ok":
         assert marker.exists()  # nosec B101
         with pytest.raises(schema.SetupError, match="Unfinished"):
             schema.validate()
+        with pytest.raises(schema.SetupError, match="Unfinished"):
+            schema.record_runtime()
+        assert not (schema.home() / "aio-runtime.json").exists()  # nosec B101
     else:
         assert not marker.exists()  # nosec B101
     assert state["calls"] == (
-        0 if error in ("authentication", "url", "model", "unknown", "queue") else 1
+        0
+        if error in ("authentication", "url", "model", "unknown", "queue", "future")
+        else 1
     )  # nosec B101
 
 
@@ -782,3 +821,34 @@ def test_failed_source_check_precedes_new_storage():
     assert boot.index("prepare-empty-source") < boot.index(
         'install -d -m 0700 -o postgres -g postgres "${POSTGRES_DATA}"'
     )  # nosec B101
+
+
+@pytest.mark.parametrize("result", [None, {}, [], [1, 2, True], [3, -1, 0], [3, 2, 3]])
+def test_reject_malformed_migration_counts(monkeypatch, result):
+    monkeypatch.setattr(schema, "sql", lambda query: json.dumps(result))
+    with pytest.raises(schema.SetupError, match="vector counts"):
+        schema.migration_counts()
+
+
+def test_migration_query_counts_populated_and_missing_vectors(monkeypatch):
+    # Exercise the aggregate on synthetic rows without a live Postgres server.
+    database = sqlite3.connect(":memory:")
+    try:
+        database.create_function("json_build_array", -1, lambda *args: json.dumps(args))
+        database.executescript("""
+            ATTACH ':memory:' AS public;
+            CREATE TABLE public.pages(id INTEGER);
+            CREATE TABLE public.content_chunks(id INTEGER, embedding TEXT);
+            INSERT INTO public.pages VALUES(1),(2);
+            INSERT INTO public.content_chunks VALUES(1,'a'),(2,'b'),(3,NULL);
+        """)
+        monkeypatch.setattr(schema, "sql", lambda q: database.execute(q).fetchone()[0])
+        assert schema.migration_counts() == [2, 3, 2]  # nosec B101
+        database.execute("UPDATE public.content_chunks SET embedding=NULL WHERE id=2")
+        assert schema.migration_counts() == [2, 3, 1]  # nosec B101
+        database.execute("DELETE FROM public.content_chunks WHERE id=3")
+        assert schema.migration_counts() == [2, 2, 1]  # nosec B101
+        database.execute("DELETE FROM public.pages WHERE id=2")
+        assert schema.migration_counts() == [1, 2, 1]  # nosec B101
+    finally:
+        database.close()

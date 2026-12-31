@@ -152,7 +152,17 @@ def runtime_matches(version):
     }
 
 
+def ensure_no_migration():
+    marker = home() / "aio-migration.json"
+    require(
+        not os.path.lexists(marker),
+        "Unfinished schema migration. Restore a verified recovery copy before restarting.",
+    )
+    return marker
+
+
 def record_runtime():
+    ensure_no_migration()
     # Only after native setup has returned successfully. Replacing a
     # container on the same release can resume that release's own work.
     version = current_schema()
@@ -336,6 +346,14 @@ def sync_parent(path):
         os.close(directory)
 
 
+# Each destination needs independent replay from these exact starts. Do
+# not infer transitive compatibility or authorize future native migrations.
+REVIEWED_STARTS = {
+    362: frozenset({358}),
+    364: frozenset({294, 331, 343, 358, 362}),
+}
+
+
 def start_migration(marker, version, latest):
     # A crash after the version stamp still requires recovery. Never erase a
     # previous marker or infer that reaching the final version completed it.
@@ -347,12 +365,27 @@ def start_migration(marker, version, latest):
     sync_parent(marker)
 
 
-def validate():
-    marker = home() / "aio-migration.json"
+def migration_counts():
+    # Only on a forward migration. EXISTS alone misses the loss of all but
+    # one embedding. Full value and per-source comparisons belong in the lab.
+    counts = json.loads(sql("""
+        SELECT json_build_array(
+          (SELECT count(*) FROM public.pages), count(*),
+          count(*) FILTER (WHERE embedding IS NOT NULL))
+        FROM public.content_chunks
+    """))
     require(
-        not os.path.lexists(marker),
-        "Unfinished schema migration. Restore a verified recovery copy before restarting.",
+        isinstance(counts, list)
+        and len(counts) == 3
+        and all(type(n) is int and n >= 0 for n in counts)
+        and counts[2] <= counts[1],
+        "Could not verify page, chunk and vector counts.",
     )
+    return counts
+
+
+def validate():
+    marker = ensure_no_migration()
     database()
     cfg = home() / "config.json"
     if not os.path.lexists(cfg):
@@ -383,11 +416,8 @@ def validate():
     if version < latest:
         if same_runtime:
             require_quiet()
-        require(
-            version in {294, 331, 343}
-            or (version, latest) in {(358, 362), (358, 364), (362, 364)},
-            SCHEMA_ERROR,
-        )
+        require(version in REVIEWED_STARTS.get(latest, ()), SCHEMA_ERROR)
+        before = migration_counts()
         start_migration(marker, version, latest)
         print(
             f"Applying native GBrain schema migrations from {version} to {latest}.",
@@ -408,6 +438,14 @@ def validate():
         )
         database()
         require_quiet()
+        require(
+            migration_counts() == before,
+            "Page, chunk or vector counts changed. Verify the pre-upgrade recovery copy.",
+        )
+        require(
+            read(marker) == {"from": version, "to": latest},
+            "Unexpected migration marker. Preserve the failed copy for recovery.",
+        )
         marker.unlink()
         sync_parent(marker)
 
