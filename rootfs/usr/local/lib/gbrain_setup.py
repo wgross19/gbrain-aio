@@ -219,7 +219,9 @@ SELECT json_build_object(
        'worktree_id',b.worktree_id,'relative_path',b.relative_path,
        'topology_generation',b.topology_generation::text,'owner_host_id',w.owner_host_id,
        'owner_epoch',w.owner_epoch::text,'local_path',h.local_path,
-       'coordination_path',h.coordination_path)
+       'coordination_path',h.coordination_path,
+       'adoption',(SELECT value FROM public.config
+                   WHERE key='checkout_adoption.'||w.id::text))
 FROM public.sources s
 JOIN public.persistence_source_bindings b ON b.source_id=s.id
      AND b.source_incarnation=s.incarnation
@@ -235,6 +237,40 @@ WHERE p.singleton=1 AND p.enabled IS TRUE AND s.id=:'source'
 """
 
 
+def check_adoption(stamp, parent, binding):
+    """A copied checkout can keep its token and host after another copy takes over."""
+    reason = (
+        "Checkout adoption differs. Preserve all copies and check the native writer."
+    )
+    require(isinstance(binding, dict), reason)
+    saved = parent.get("adoption")
+    current = binding.get("adoption")
+    require(
+        ("adoption" in stamp) == ("adoption" in parent)
+        and stamp.get("adoption") == saved,
+        reason,
+    )
+    if current is None and "adoption" not in parent:
+        return  # Historical installations have no adoption record.
+    # Native GBrain uses <owner epoch>:<uuid>. A transfer advances the
+    # epoch, so a previous database adoption alone no longer grants ownership.
+    epoch = str(binding.get("owner_epoch"))
+    require(
+        re.fullmatch(r"0|[1-9][0-9]{0,18}", epoch)
+        and isinstance(current, str)
+        and re.fullmatch(
+            r"(0|[1-9][0-9]{0,18}):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", current
+        )
+        and int(current.split(":")[0]) <= int(epoch),
+        reason,
+    )
+    require(
+        saved == current
+        or ("adoption" not in parent and not current.startswith(epoch + ":")),
+        reason,
+    )
+
+
 def backup_snapshot(mount, root, expected):
     require(
         mount.is_dir()
@@ -247,6 +283,7 @@ def backup_snapshot(mount, root, expected):
     host, host_bytes = private_record(home() / "persistence/host.json")
     stamp, stamp_bytes = private_record(root / ".gbrain-owner.json")
     parent, live = private_record(reservation(root))
+    check_adoption(stamp, parent, expected)
     _, saved = private_record(home() / "persistence/source-parent-reservation.json")
     require(
         live == saved
@@ -266,7 +303,7 @@ def backup_snapshot(mount, root, expected):
         host_bytes,
         stamp_bytes,
         live,
-        json.dumps(expected, sort_keys=True).encode(),
+        json.dumps({"adoption": None, **expected}, sort_keys=True).encode(),
     ):
         digest.update(hashlib.sha256(data).digest())
     return {
@@ -297,6 +334,7 @@ def capture_backup_writer(mount, record, binding, initial):
             coordination_path=record["coordinationPath"],
             topology_generation=str(binding["topology_generation"]),
             owner_epoch=str(binding["owner_epoch"]),
+            adoption=binding.get("adoption"),
         )
         receipt = backup_snapshot(mount, Path(record["root"]), expected)
         require(
@@ -411,6 +449,31 @@ def verify_writer(source, mount):
             and record["worktreeId"] == binding["worktree_id"],
             "Ownership records do not match the current database.",
         )
+
+        # Native writer status does not report the active adoption. Check
+        # the bound database before restoring or retaining a parent record.
+        def committed_writer():
+            try:
+                return json.loads(sql(BACKUP_BINDING, source=source))
+            except ValueError as exc:
+                raise SetupError("Cannot verify the checkout binding.") from exc
+
+        committed = committed_writer()
+        require(
+            isinstance(committed, dict)
+            and committed.get("source_id") == source
+            and committed.get("worktree_id") == binding["worktree_id"]
+            and committed.get("owner_host_id") == doc["local_host_id"]
+            and committed.get("brain_id") == doc["brain_id"]
+            and committed.get("local_path") == binding["local_path"]
+            and record.get("coordinationPath")
+            and committed.get("coordination_path") == record["coordinationPath"]
+            and binding.get("owner_epoch") is not None
+            and committed.get("owner_epoch") == str(binding["owner_epoch"]),
+            "Writer changed during ownership verification.",
+        )
+        check_adoption(stamp, record, committed)
+        adoption = committed.get("adoption")
         if original == saved:
             if root == HISTORIC and parent.parent == Path("/"):
                 # The old template's parent is /. Only the launcher may put
@@ -425,7 +488,8 @@ def verify_writer(source, mount):
             require(
                 fresh_binding == binding
                 and current["brain_id"] == doc["brain_id"]
-                and current["local_host_id"] == doc["local_host_id"],
+                and current["local_host_id"] == doc["local_host_id"]
+                and committed_writer() == committed,
                 "Writer changed during reservation verification.",
             )
             doc = current
@@ -444,7 +508,7 @@ def verify_writer(source, mount):
     if mounted and not os.path.lexists(saved):
         atomic(saved, raw, replace=False)
     if mounted:
-        capture_backup_writer(mount, record, binding, initial)
+        capture_backup_writer(mount, record, dict(binding, adoption=adoption), initial)
     return binding["local_path"]
 
 
@@ -1134,6 +1198,7 @@ def secondary_roots(rows, primary):
         stamp, raw = private_record(root / ".gbrain-owner.json")
         parent, live = private_record(reservation(root))
         binding = json.loads(sql(BACKUP_BINDING, source=source))
+        check_adoption(stamp, parent, binding)
         require(
             stamp["version"] == parent["version"] == 1
             and stamp["root"] == parent["root"] == binding["local_path"] == str(root)

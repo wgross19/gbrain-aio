@@ -109,7 +109,7 @@ Daily Backups defaults to off. Set `AIO_BACKUP_ENABLED=true` after a successful 
 
 <!-- fleet:upgrade -->
 
-## Updating to v0.60.893.0-aio.1
+## Updating to v0.60.896.0-aio.1
 
 - **Before clicking Update**, pause automatic updates. Check your image, architecture and storage against the [GBrain upgrade guide](https://github.com/wgross19/gbrain-aio/blob/main/docs/upgrading.md). Stay on your working image if your path is missing or requires assistance.
 - **ARM64** users should pin their working image before replacing the container. This release and its `latest` tag are AMD64 only.
