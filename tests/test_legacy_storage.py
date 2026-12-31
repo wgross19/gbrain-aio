@@ -403,7 +403,9 @@ def test_guarded_migration(tmp_path, monkeypatch, saved, error, start, target):
 
     def probe(query):
         if "FROM public.content_chunks" in query:
-            assert "count(*) FILTER (WHERE embedding IS NOT NULL)" in query  # nosec B101
+            assert (
+                "count(*) FILTER (WHERE embedding IS NOT NULL)" in query
+            )  # nosec B101
             assert "FROM public.pages" in query  # nosec B101
             counts = [10, 15, 11]
             if state["calls"]:

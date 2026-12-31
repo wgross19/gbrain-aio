@@ -368,14 +368,12 @@ def start_migration(marker, version, latest):
 def migration_counts():
     # Only on a forward migration. EXISTS alone misses the loss of all but
     # one embedding. Full value and per-source comparisons belong in the lab.
-    counts = json.loads(
-        sql("""
+    counts = json.loads(sql("""
         SELECT json_build_array(
           (SELECT count(*) FROM public.pages), count(*),
           count(*) FILTER (WHERE embedding IS NOT NULL))
         FROM public.content_chunks
-    """)
-    )
+    """))
     require(
         isinstance(counts, list)
         and len(counts) == 3
