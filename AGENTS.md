@@ -24,3 +24,11 @@ Use signed commits, Conventional Commit titles and pull requests against protect
 Test both consolidated and split storage, the historical document target and all six groups of saved settings. Verify TLS, a known page, authenticated MCP reads and writes, source ownership and embeddings. Exercise interrupted migrations, verify the old image and cold-restore that database, home, TLS and separate document tree independently. Compare grants, queued work, owner metadata, document, edge and vector hashes across container replacement. Reject overlapping backups. Check the native writer at startup and compare the current database binding and both private reservations before scheduled creation, publication and expiry. Keep scheduled inspection read-only. Native writer status can add Git exclude entries. Verify every intended expiration before deletion. Check clean shutdown with an open transaction, an offline PG17 control-file read and a committed-data probe after restart.
 
 Keep formal changelogs release-driven. Let Fleet generate the date-first XML `<Changes>` block. Check `Project`, `Support`, `TemplateURL`, `ReadMe`, `Icon`, `Overview` and `Category` against the released package. Sync the catalog only after the [release requirements](docs/releases.md) are met.
+
+## Code Review Rules
+
+Report concrete regressions introduced by the diff. Point to the changed line, describe the affected scenario and explain the impact. Distinguish repository evidence from live Unraid testing.
+
+- Flag paths that claim, rewrite or reindex a populated mount before the owner accepts its current inventory. Preserve source IDs, grants and writer identity across restart and restore. Changed inventories require fresh consent.
+- Flag migrations that resume writes before source recovery, pending effects and migration markers agree. Preserve a recoverable pre-migration copy. Changing the image tag alone cannot restore a changed schema.
+- Check that saved XML settings and provider choices survive recreation. Equal vector width cannot establish embedding identity. Flag silent model substitution, unintended background processing or newly exposed MCP access.
