@@ -95,6 +95,7 @@ def imported(request, monkeypatch):
                     worktree_id=name,
                     local_path=siblings[name],
                     coordination_path=f"/{name}",
+                    adoption=evidence.get("sibling_adoption"),
                 )
             return json.dumps(current)
         assert params == {
@@ -179,6 +180,8 @@ def test_completed_import_survives_restart_without_automation(imported):
         "secondary-swap",
         "secondary-alias",
         "sibling-token",
+        "sibling-adoption",
+        "later-adoption",
         "sibling-missing",
         "archived-db-only",
         "duplicate-id",
@@ -238,6 +241,15 @@ def test_completed_import_fails_closed(imported, fault):
         alias.parent.mkdir()
         alias.symlink_to(rows[0]["local_path"])
         rows[0]["local_path"] = str(alias)
+    elif fault in ("sibling-adoption", "later-adoption"):
+
+        def takeover():
+            evidence["sibling_adoption"] = "1:8d426bca-d4ba-4c86-bf99-4536ea386d30"
+
+        if fault == "later-adoption":
+            evidence["change"] = takeover
+        else:
+            takeover()
     elif fault == "sibling-token":
         path = setup.reservation(Path(rows[-1]["local_path"]))
         setup.save(path, dict(setup.read(path), token=secrets.token_hex(16)))

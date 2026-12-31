@@ -1276,7 +1276,9 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
     setup.save(
         setup.home() / "config.json", {"engine": "postgres", "chat_model": "legacy"}
     )
-    data = json.dumps({**record, "hostId": "host"}).encode()
+    data = json.dumps(
+        {**record, "hostId": "host", "coordinationPath": "/lock"}
+    ).encode()
     setup.atomic(saved, data)
     if issue == "conflict":
         setup.atomic(live, b'{"token":"other"}')
@@ -1299,6 +1301,7 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
     binding = {
         "source_id": source,
         "state": "active",
+        "owner_epoch": "1",
         "owner_host_id": "host",
         "worktree_id": "tree",
         "local_path": str(mount),
@@ -1324,7 +1327,16 @@ def test_real_reservation_bytes_are_required(brain, monkeypatch, issue):
         setup.save(saved, record)
         binding["owner_host_id"] = None
         doc["local_host_id"] = None
-    monkeypatch.setattr(setup, "sql", lambda _: "t")
+
+    def query(statement, **params):
+        if statement == setup.BACKUP_BINDING:
+            assert params == {"source": source}  # nosec B101
+            return json.dumps(
+                dict(binding, brain_id="db", coordination_path="/lock", adoption=None)
+            )
+        return "t"
+
+    monkeypatch.setattr(setup, "sql", query)
     monkeypatch.setattr(
         setup, "sources", lambda: [{"id": source, "local_path": str(mount)}]
     )
@@ -2500,6 +2512,9 @@ def test_image_providers_never_join_automatic_text_catchup(
         "empty",
         "multiple",
         "db:source_incarnation",
+        "db:adoption",
+        "adopted",
+        "adopted-again",
         "db:owner_epoch",
         "db:topology_generation",
         "db:brain_id",
@@ -2530,6 +2545,8 @@ def test_scheduled_backup_rechecks_original_writer_without_repairs(
         "token": secrets.token_hex(16),
         "root": str(mount),
     }
+    if fault in ("adopted", "adopted-again"):
+        owner["adoption"] = "19:aa38e538-396a-4ada-924a-0143fcb6bb81"
     claim = {**owner, "hostId": "host", "coordinationPath": "/lock"}
     for target, value in (
         (host, {"version": 1, "id": "host"}),
@@ -2548,7 +2565,20 @@ def test_scheduled_backup_rechecks_original_writer_without_repairs(
         "owner_epoch": "19",
         "local_path": str(mount),
     }
-    db = dict(binding, brain_id="db", coordination_path="/lock")
+    db = dict(
+        binding,
+        brain_id="db",
+        coordination_path="/lock",
+        adoption=owner.get("adoption"),
+    )
+
+    def startup(statement, **params):
+        assert statement == setup.BACKUP_BINDING  # nosec B101
+        assert "'checkout_adoption.'||w.id::text" in statement  # nosec B101
+        assert params == {"source": src}  # nosec B101
+        return json.dumps(db)
+
+    monkeypatch.setattr(setup, "sql", startup)
 
     def status(*args):
         assert args == ("sources", "writer", "status", src, "--json")  # nosec B101
@@ -2600,6 +2630,8 @@ def test_scheduled_backup_rechecks_original_writer_without_repairs(
     monkeypatch.setattr(setup, "sql", query)
     if fault.startswith("db:"):
         db[fault.split(":")[1]] = "other"
+    elif fault == "adopted-again":
+        db["adoption"] = "19:b0699ed6-188e-4c82-a68e-879974beb7cd"
     elif fault == "copied":
         moved = mount.with_name("old")
         mount.rename(moved)
@@ -2636,7 +2668,7 @@ def test_scheduled_backup_rechecks_original_writer_without_repairs(
         ]
 
     before = snapshot()
-    if fault in ("ok", "new_document"):
+    if fault in ("ok", "new_document", "adopted"):
         setup.check_backup_writer()
     else:
         with pytest.raises((OSError, ValueError, setup.SetupError)):
@@ -2678,3 +2710,112 @@ def test_mirror_flag_never_widens_native_routing(
             setup.source_at(rows, mount)
     else:
         assert setup.source_at(rows, mount) == "owned"  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "match",
+        "past-transfer",
+        "stale-parent",
+        "stale-stamp",
+        "missing-db",
+        "missing-files",
+        "other-copy",
+        "future",
+        "malformed",
+        "wrong-worktree",
+        "wrong-epoch",
+        "wrong-path",
+        "wrong-lock",
+        "changed-after-restore",
+    ],
+)
+def test_recreate_checks_adoption_before_restoring_parent(brain, monkeypatch, fault):
+    mount, run = brain
+    adoption = "7:8d426bca-d4ba-4c86-bf99-4536ea386d30"
+    other = "7:8024be35-c3bb-43da-9f58-af2a209f37b4"
+    if fault == "future":
+        adoption = "8" + adoption[1:]
+    if fault == "malformed":
+        adoption = "7:"
+    owner = {
+        "version": 1,
+        "token": secrets.token_hex(16),
+        "brainId": "brain",
+        "worktreeId": "tree",
+        "root": str(mount),
+    }
+    if fault not in ("missing-files", "past-transfer"):
+        owner["adoption"] = adoption
+    parent = dict(owner, hostId="host", coordinationPath="/lock")
+    if fault == "stale-stamp":
+        owner["adoption"] = other
+    if fault == "stale-parent":
+        parent["adoption"] = other
+    stamp = mount / ".gbrain-owner.json"
+    saved = setup.home() / "persistence/source-parent-reservation.json"
+    live = setup.reservation(mount)
+    setup.save(stamp, owner)
+    setup.save(saved, parent)
+    original = stamp.read_bytes(), saved.read_bytes()
+    binding = {
+        "source_id": "brain",
+        "state": "active",
+        "owner_host_id": "host",
+        "owner_epoch": "7",
+        "worktree_id": "tree",
+        "local_path": str(mount),
+    }
+    current = dict(
+        binding, brain_id="brain", coordination_path="/lock", adoption=adoption
+    )
+    if fault == "wrong-path":
+        current["local_path"] = "/other"
+    if fault == "wrong-lock":
+        current["coordination_path"] = "/other"
+    if fault == "missing-db":
+        current["adoption"] = None
+    if fault == "other-copy":
+        current["adoption"] = other
+    if fault == "past-transfer":
+        current["adoption"] = "6" + adoption[1:]
+    if fault == "wrong-worktree":
+        current["worktree_id"] = "replaced"
+    if fault == "wrong-epoch":
+        current["owner_epoch"] = "8"
+
+    def status(*args):
+        assert args == ("sources", "writer", "status", "brain", "--json")  # nosec B101
+        return json.dumps(
+            {
+                "enabled": True,
+                "admin_lock": {"locked": False},
+                "brain_id": "brain",
+                "local_host_id": "host",
+                "bindings": [binding],
+                "onboarding": {"sources": [{"source_id": "brain", "state": "ready"}]},
+            }
+        )
+
+    def query(statement, **params):
+        assert params == {"source": "brain"}  # nosec B101
+        assert statement == setup.BACKUP_BINDING  # nosec B101
+        if fault == "changed-after-restore" and live.exists():
+            current["adoption"] = other
+        return json.dumps(current)
+
+    monkeypatch.setattr(setup, "cli", status)
+    monkeypatch.setattr(setup, "sql", query)
+    if fault in ("match", "past-transfer"):
+        assert setup.verify_writer("brain", mount) == str(mount)  # nosec B101
+        assert live.read_bytes() == original[1]  # nosec B101
+    else:
+        with pytest.raises(setup.SetupError):
+            setup.verify_writer("brain", mount)
+        if fault == "changed-after-restore":
+            assert live.read_bytes() == original[1]  # nosec B101
+        else:
+            assert not live.exists()  # nosec B101
+        assert not (run / setup.BACKUP_PROOF).exists()  # nosec B101
+    assert original == (stamp.read_bytes(), saved.read_bytes())  # nosec B101
